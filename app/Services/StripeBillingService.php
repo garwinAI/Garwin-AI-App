@@ -370,6 +370,54 @@ final class StripeBillingService
             'user_id' => $purchase['user_id'],
             'installed_at' => gmdate('Y-m-d H:i:s'),
         ]);
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $subscription = $this->pdo->prepare(
+                'INSERT INTO appzone_subscriptions (app_id, user_id, billing_cycle, subscribed_at)
+                 VALUES (:app_id, :user_id, \'monthly\', :subscribed_at)
+                 ON DUPLICATE KEY UPDATE subscribed_at = VALUES(subscribed_at)'
+            );
+        } else {
+            $subscription = $this->pdo->prepare(
+                'INSERT INTO appzone_subscriptions (app_id, user_id, billing_cycle, subscribed_at)
+                 VALUES (:app_id, :user_id, \'monthly\', :subscribed_at)
+                 ON CONFLICT (app_id, user_id) DO NOTHING'
+            );
+        }
+        $subscription->execute([
+            'app_id' => $purchase['app_id'],
+            'user_id' => $purchase['user_id'],
+            'subscribed_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+
+        $appStatement = $this->pdo->prepare(
+            'SELECT price_cents, monthly_price_cents, developer_user_id FROM appzone_items WHERE id = :app_id'
+        );
+        $appStatement->execute(['app_id' => $purchase['app_id']]);
+        $app = $appStatement->fetch(PDO::FETCH_ASSOC);
+        if ($app !== false) {
+            $grossCents = (int) ($app['monthly_price_cents'] ?? 0) ?: (int) $app['price_cents'];
+            $feeCents = (int) round($grossCents * 0.12);
+            $netCents = $grossCents - $feeCents;
+            $saleAt = gmdate('Y-m-d H:i:s');
+            $eligibleAt = gmdate('Y-m-d H:i:s', time() + (14 * 86400));
+            $transaction = $this->pdo->prepare(
+                'INSERT INTO appzone_transactions
+                 (app_id, buyer_user_id, developer_user_id, gross_cents, fee_cents, net_cents,
+                  sale_at, eligible_at, status)
+                 VALUES (:app_id, :buyer_user_id, :developer_user_id, :gross_cents, :fee_cents, :net_cents,
+                  :sale_at, :eligible_at, \'held\')'
+            );
+            $transaction->execute([
+                'app_id' => (int) $purchase['app_id'],
+                'buyer_user_id' => (int) $purchase['user_id'],
+                'developer_user_id' => $app['developer_user_id'] !== null ? (int) $app['developer_user_id'] : null,
+                'gross_cents' => $grossCents,
+                'fee_cents' => $feeCents,
+                'net_cents' => $netCents,
+                'sale_at' => $saleAt,
+                'eligible_at' => $eligibleAt,
+            ]);
+        }
         if ($install->rowCount() > 0) {
             $this->pdo->prepare(
                 'UPDATE appzone_items SET purchase_count = purchase_count + 1 WHERE id = :app_id'

@@ -1,8 +1,132 @@
 # Garwin Developer Platform Guide
 
+## Developer payouts and account setup
+
+### Developer company profile and dashboard
+
+The Developer App keeps a separate company profile and does not overwrite the user's GarwinAI account name, address, or contact details. Developers maintain a company name, business address, support email and/or support phone, and optional HTTPS company website. AppZone listings identify the developer using this company profile.
+
+The developer dashboard summarizes the developer's uploaded/draft/published items, subscriber counts and most-subscribed rankings, recent items/releases, held/available/paid earnings, payout history, and AppZone code-storage use. It is scoped to the signed-in developer account.
+
+### Per-user AppZone storage
+
+Each user has a private cloud drive named `UCSD-<publicUserId>-001` under the private `ACSD` application-storage container. Future additional drives use incrementing suffixes (`-002`, `-003`, and so on); they are separate drives, not folders inside the user's account profile.
+
+Every installed AppZone app, widget, theme, plugin, or tool gets its own managed directory in the user's UCSD. Use the item title with a type extension, for example `Planner.app`, `Clock.wgt`, `Midnight.thm`, `Editor.plg`, or `Calculator.tool`. These directories are listed alongside standard Storage folders. Storage is read-only for managed package folders; package contents and folder removal are controlled by AppZone install/uninstall operations.
+
+`sys_storage.sys` is the system-owned storage allocation and package inventory record displayed in Storage. AppZone code storage starts with a 0.10 GiB reserved allocation, grows only as package contents need it, and has a hard maximum of 0.50 GiB per user. The allocation applies to package code size, while the user's normal UCSD quota remains separately visible. No package is activated if it would exceed the 0.50 GiB cap.
+
+The Storage interface must not allow user-created lookalike `.app`, `.wgt`, `.thm`, `.plg`, or `.tool` directories. Managed package files cannot be uploaded over, shared, or deleted directly from Storage. AppZone is the only supported package management surface.
+
+Before a developer can receive sales revenue, the Developer App must collect and store:
+
+- full payee name
+- bank name
+- nine-digit routing number
+- four-to-seventeen-digit account number
+- W-9 tax/payee name
+- W-9 tax classification
+- SSN or EIN
+- W-9 mailing address
+- W-9 electronic certification signature and date
+- GarwinAI AppZone Developer Terms electronic signature and date
+
+Routing numbers, account numbers, and tax IDs are sensitive information. Store only encrypted in the application database. Display only the last four digits on ordinary pages. Never write them to logs, browser data, CSV exports, or URLs.
+
+The payout model is:
+
+- Developers receive 88% of a verified paid AppZone sale.
+- GarwinAI, LLC retains a 12% AppZone fee.
+- A sale enters a 14-calendar-day holding period after the verified payment.
+- Held earnings become available automatically after the holding period.
+- GarwinAI processes payouts on the 1st and 14th of each month.
+- Payout is issued only when the developer's available balance is at least $50.00.
+- Refunds, chargebacks, fraud reversals, taxes, and payment-provider reversals may reduce or cancel affected earnings.
+- GarwinAI may hold or reverse a payout for disputes, invalid details, legal requirements, or security concerns.
+- A payment vendor is not yet selected. Until an ACH or other payout vendor is approved and connected, payout records remain pending and no developer banking credentials are sent to a third party.
+
 ## Status
 
 This guide defines the minimum package contract for Garwin apps, widgets, and themes. The Developer App currently provides documentation only. Package upload, automated validation, review, installation, updates, and the isolated runtime are not enabled yet. Do not treat a package as installable until those services are released.
+
+## AppZone package and launch acceptance criteria
+
+### Item detail page contract
+
+Every published item has a dedicated AppZone details page. The listing owner (a developer or GarwinAI) must provide:
+
+- a primary preview image
+- a title and developer/company name
+- monthly and yearly prices, with a monthly/yearly toggle
+- a package or download file size
+- created and last-updated dates
+- a full description
+- the current version
+- earlier releases from the same developer with version, date, and notes
+- the product type: app, widget, theme, plugin, or tool
+
+GarwinAI uploads use the GarwinAI developer name. Third-party developers use their verified developer or company name.
+
+The details page uses these entitlement states:
+
+- **Not subscribed**: show Subscribe. A free item can subscribe without payment; a paid item completes verified Stripe Checkout.
+- **Subscribed**: show a Subscribed state and an Unsubscribe control.
+- **Unsubscribe**: require the item to be deactivated first. Show an explicit browser confirmation because the action removes the subscription.
+- **Activation**: default to Activate. Activate makes the item available to the workspace. Deactivate disables the item before it can be uninstalled or unsubscribed.
+- **GO**: visible only after activation. Open the app launch frame, widget panel, theme panel, or supported host app for plugins and tools.
+
+Do not claim an item is active or allow GO until its entitlement and activation records are valid.
+
+The version 1 submission pipeline must support two explicit package modes:
+
+- **Static package ZIP**: a reviewed, self-contained browser app in a ZIP archive. The archive may contain HTML, CSS, JavaScript, images, fonts, and package-local data. It may not contain PHP, Node, Python, shell, native executables, databases, secrets, or a server.
+- **Existing web app launch**: an HTTPS or workspace-relative launch URL for an already hosted application. This mode is for browser/PWA applications and SaaS products such as QuickBooks Online, Microsoft 365, and hosted IDEs. It must not advertise or imply support for a desktop `.exe`, `.msi`, `.dmg`, `.app`, or proprietary native installer.
+
+Desktop software must use an approved remote browser, virtual desktop, or vendor web product. Garwin will not execute downloaded native installers or programs inside the web server or an ordinary iframe.
+
+### ZIP acceptance
+
+- Upload only `.zip` files; reject other extensions and archive mismatches.
+- A package must be 25 MB compressed or less, 100 MB expanded or less, contain no more than 1,000 files, and use no more than eight directory levels.
+- Every archive path must be relative, canonical, unique, and free of `..`, absolute paths, symlinks, Windows reparse points, duplicate names, and case-colliding names.
+- Validate every file before extraction. Extract only after quarantine, content scanning, path validation, and size checks pass.
+- Require a root `manifest.json`, `README.md`, and `LICENSE`, plus every file declared by `manifest.json`.
+- Reject undeclared files, hidden environment files, credentials, private keys, server-side source, database files, native binaries, and executable content.
+- Reject invalid JSON, unsupported schema versions, duplicate IDs, invalid reverse-domain IDs, invalid semantic versions, unknown permissions, and unsupported entry points.
+- Store only an immutable, digest-verified package outside the public web root. Serving uses a separate origin and deny-by-default CSP.
+- Versions are immutable. A change requires a new semantic version and another review.
+
+### Existing app launch acceptance
+
+- Require a valid absolute HTTPS URL or approved workspace-relative path. Reject credentials, fragments, JavaScript URLs, redirects to private networks, and control characters.
+- Enforce HTTPS and an allow/deny host policy. A host's X-Frame-Options or CSP must permit embedding before launch; no frame-busting bypass is allowed.
+- If a third-party app refuses framing, show a clear fallback and open it in a separate secure tab without claiming it is embedded.
+- Preserve the purchased or installed entitlement check before rendering or launching.
+- Never pass Garwin cookies, access tokens, local storage, database paths, or plaintext secrets into the frame.
+- Record a clear privacy and account-linking disclosure before opening third-party SaaS applications.
+
+### Garwin Assistant bridge acceptance
+
+- App-to-host communication uses `window.postMessage` only. The app may not inspect the host DOM or Garwin session data.
+- Verify `event.origin`, `event.source`, message type, message schema, requested capability, app ownership/install status, and a per-message size/rate limit.
+- Context sharing is opt-in for each app message. A frame may send context only after the user enables sharing.
+- Apps request narrowly scoped capabilities such as `workspace.profile.read`, `calendar.events.read`, `storage.files.read`, or `storage.files.write`.
+- The server authorizes every capability request for the signed-in user. Consent is required before the first grant and again when permissions change.
+- Assistant responses are sent back to the app through a typed, origin-verified message. The app must handle denied, unavailable, rate-limited, and failed capability responses.
+- If an app is cross-origin or does not implement the bridge, Garwin Assistant can answer only from the user's explicit prompt and approved Garwin workspace context; it cannot scrape the frame or read its DOM.
+
+### Acceptance tests
+
+1. A valid static ZIP appears as a draft, passes validation, and is not served before approval.
+2. A ZIP with traversal, symlinks, undeclared files, native binaries, server code, or duplicate/case-colliding paths is rejected with a safe, user-readable reason.
+3. Oversized, deeply nested, too-many-file, decompression-bomb, invalid-manifest, unknown-permission, and invalid-semantics submissions are rejected before extraction.
+4. A valid existing HTTPS app opens inside the AppZone frame only when its embedding policy allows it.
+5. A non-frameable app shows a fallback and opens in a separate tab rather than being embedded unsafely.
+6. Native or executable uploads are rejected; users are directed to a supported web launch or approved remote-desktop integration.
+7. Free items install once per user; paid items require a verified payment before launch.
+8. Context sharing is off by default, is shown clearly before sending, and does not leak cookies or Garwin credentials.
+9. The assistant bridge rejects mismatched origins, source frames, schemas, permissions, oversized payloads, and uninstalled apps.
+10. Assistant replies and app actions remain attributable to the signed-in user and are never sent to an untrusted origin.
 
 ## Product types
 

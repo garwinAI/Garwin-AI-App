@@ -50,6 +50,11 @@ final class StorageProvisioner
         $this->driver->removeEmptyFolderForUser($directoryName, $folderName);
     }
 
+    public function removeManagedFolderForUser(string $directoryName, string $folderName): void
+    {
+        $this->driver->removeManagedFolderForUser($directoryName, $folderName);
+    }
+
     public function storeUploadedFile(
         string $directoryName,
         string $folderName,

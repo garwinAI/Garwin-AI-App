@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Services\ApiSecretCipher;
+use App\Services\AppZonePackageStorage;
 use App\Services\IntegrationConfigService;
+use App\Services\StorageProvisioner;
 use App\Services\StripeBillingService;
 use App\Support\Csrf;
 use PDO;
@@ -19,6 +21,7 @@ final class AppZoneController
         if ($user === null) {
             redirect('/login');
         }
+
         if ($user['is_admin']) {
             redirect('/admin');
         }
@@ -53,11 +56,23 @@ final class AppZoneController
         }
 
         $pdo = app_db();
-        $item = $pdo->prepare('SELECT launch_url, price_cents FROM appzone_items WHERE id = :id AND is_published = 1');
-        $item->execute(['id' => $appId]);
+        $item = $pdo->prepare(
+            'SELECT i.id, i.name, i.description, i.launch_url, i.price_cents
+             FROM appzone_items i
+             WHERE i.id = :id AND i.is_published = 1
+               AND EXISTS (
+                    SELECT 1 FROM appzone_activations a
+                    WHERE a.app_id = i.id AND a.user_id = :user_id AND a.is_active = 1
+               )
+               AND EXISTS (
+                    SELECT 1 FROM appzone_installs x
+                    WHERE x.app_id = i.id AND x.user_id = :install_user_id
+               )'
+        );
+        $item->execute(['id' => $appId, 'user_id' => $user['id'], 'install_user_id' => $user['id']]);
         $row = $item->fetch(PDO::FETCH_ASSOC);
         if ($row === false) {
-            set_flash_message('error', 'That app is unavailable or requires checkout.');
+            set_flash_message('error', 'Subscribe to and activate this AppZone item before opening it.');
             redirect('/appzone');
         }
 
@@ -67,15 +82,248 @@ final class AppZoneController
             redirect('/appzone');
         }
 
-        $price = (int) ($row['price_cents'] ?? 0);
-        if ($price !== 0 && !$this->userHasInstalled($pdo, $appId, (int) $user['id'])) {
-            set_flash_message('error', 'This AppZone item requires purchase before it can be opened.');
+        $view = $pdo->prepare('UPDATE appzone_items SET view_count = view_count + 1 WHERE id = :id');
+        $view->execute(['id' => $appId]);
+
+        $conversation = null;
+        $conversationId = filter_var($_GET['conversation'] ?? null, FILTER_VALIDATE_INT);
+        if ($conversationId !== false && $conversationId !== null) {
+            $conversationStatement = $pdo->prepare(
+                'SELECT id FROM ai_conversations WHERE id = :id AND user_id = :user_id'
+            );
+            $conversationStatement->execute(['id' => $conversationId, 'user_id' => $user['id']]);
+            if ($conversationStatement->fetchColumn() !== false) {
+                $replyStatement = $pdo->prepare(
+                    'SELECT content FROM ai_messages
+                     WHERE conversation_id = :conversation_id AND role = \'assistant\'
+                     ORDER BY id DESC LIMIT 1'
+                );
+                $replyStatement->execute(['conversation_id' => $conversationId]);
+                $reply = $replyStatement->fetchColumn();
+                $conversation = [
+                    'id' => $conversationId,
+                    'reply' => is_string($reply) ? $reply : '',
+                ];
+            }
+        }
+
+        render('appzone/launch', [
+            'title' => (string) $row['name'],
+            'user' => $user,
+            'app' => $row,
+            'launchUrl' => $launchUrl,
+            'conversation' => $conversation,
+            'flashMessage' => take_flash_message(),
+        ]);
+    }
+
+    public function details(): void
+    {
+        $user = $this->requireWorkspaceUser();
+        $appId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
+        if ($appId === false || $appId < 1) {
+            set_flash_message('error', 'That AppZone item is not available.');
             redirect('/appzone');
         }
 
-        $view = $pdo->prepare('UPDATE appzone_items SET view_count = view_count + 1 WHERE id = :id');
-        $view->execute(['id' => $appId]);
-        redirect((string) $row['launch_url']);
+        $pdo = app_db();
+        $statement = $pdo->prepare(
+            'SELECT i.*,
+                    COALESCE((SELECT c.company_name FROM developer_company_profiles c WHERE c.user_id = i.developer_user_id),
+                             i.developer_name, \'GarwinAI\') AS publisher_name,
+                    COALESCE((SELECT AVG(r.rating) FROM appzone_ratings r WHERE r.app_id = i.id), 0) AS avg_rating,
+                    (SELECT COUNT(*) FROM appzone_ratings r WHERE r.app_id = i.id) AS rating_count,
+                    COALESCE((SELECT r.rating FROM appzone_ratings r WHERE r.app_id = i.id AND r.user_id = :rating_user_id), 0) AS user_rating,
+                    (SELECT COUNT(*) FROM appzone_installs x WHERE x.app_id = i.id AND x.user_id = :install_user_id) AS installed,
+                    (SELECT COUNT(*) FROM appzone_subscriptions s WHERE s.app_id = i.id AND s.user_id = :subscription_user_id) AS subscribed,
+                    (SELECT billing_cycle FROM appzone_subscriptions s WHERE s.app_id = i.id AND s.user_id = :cycle_user_id) AS billing_cycle,
+                    COALESCE((SELECT is_active FROM appzone_activations a WHERE a.app_id = i.id AND a.user_id = :activation_user_id), 0) AS is_active
+             FROM appzone_items i WHERE i.id = :id AND i.is_published = 1'
+        );
+        $statement->execute([
+            'id' => $appId,
+            'rating_user_id' => $user['id'],
+            'install_user_id' => $user['id'],
+            'subscription_user_id' => $user['id'],
+            'cycle_user_id' => $user['id'],
+            'activation_user_id' => $user['id'],
+        ]);
+        $item = $statement->fetch(PDO::FETCH_ASSOC);
+        if ($item === false) {
+            set_flash_message('error', 'That AppZone item is not available.');
+            redirect('/appzone');
+        }
+
+        $releases = $pdo->prepare(
+            'SELECT version, release_notes, released_at FROM appzone_releases
+             WHERE app_id = :app_id ORDER BY released_at DESC, id DESC'
+        );
+        $releases->execute(['app_id' => $appId]);
+
+        render('appzone/details', [
+            'title' => (string) $item['name'],
+            'user' => $user,
+            'item' => $item,
+            'releases' => $releases->fetchAll(PDO::FETCH_ASSOC),
+            'flashMessage' => take_flash_message(),
+        ]);
+    }
+
+    public function subscribe(): void
+    {
+        $user = $this->requireWorkspaceUser();
+        if (!$this->validateCsrf()) {
+            return;
+        }
+        $appId = filter_var($_POST['app_id'] ?? null, FILTER_VALIDATE_INT);
+        $cycle = $_POST['billing_cycle'] === 'yearly' ? 'yearly' : 'monthly';
+        if ($appId === false || $appId < 1) {
+            set_flash_message('error', 'Choose a valid AppZone item.');
+            redirect('/appzone');
+        }
+
+        $pdo = app_db();
+        $item = $pdo->prepare('SELECT price_cents, monthly_price_cents, yearly_price_cents FROM appzone_items WHERE id = :id AND is_published = 1');
+        $item->execute(['id' => $appId]);
+        $row = $item->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) {
+            set_flash_message('error', 'That AppZone item is not available.');
+            redirect('/appzone');
+        }
+
+        $monthly = (int) ($row['monthly_price_cents'] ?? 0) ?: (int) $row['price_cents'];
+        $yearly = (int) ($row['yearly_price_cents'] ?? 0);
+        if ($monthly !== 0 || $yearly !== 0) {
+            set_flash_message('error', 'Paid subscriptions must complete Stripe Checkout.');
+            redirect('/appzone/details?id=' . $appId);
+        }
+
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $statement = $pdo->prepare(
+                'INSERT INTO appzone_subscriptions (app_id, user_id, billing_cycle, subscribed_at)
+                 VALUES (:app_id, :user_id, :billing_cycle, :subscribed_at)
+                 ON DUPLICATE KEY UPDATE billing_cycle = VALUES(billing_cycle)'
+            );
+        } else {
+            $statement = $pdo->prepare(
+                'INSERT INTO appzone_subscriptions (app_id, user_id, billing_cycle, subscribed_at)
+                 VALUES (:app_id, :user_id, :billing_cycle, :subscribed_at)
+                 ON CONFLICT (app_id, user_id) DO UPDATE SET billing_cycle = excluded.billing_cycle'
+            );
+        }
+        $statement->execute([
+            'app_id' => $appId,
+            'user_id' => $user['id'],
+            'billing_cycle' => $cycle,
+            'subscribed_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+        set_flash_message('success', 'Subscription activated in your workspace.');
+        redirect('/appzone/details?id=' . $appId);
+    }
+
+    public function unsubscribe(): void
+    {
+        $user = $this->requireWorkspaceUser();
+        if (!$this->validateCsrf()) {
+            return;
+        }
+        $appId = filter_var($_POST['app_id'] ?? null, FILTER_VALIDATE_INT);
+        if ($appId === false || $appId < 1) {
+            set_flash_message('error', 'Choose a valid AppZone item.');
+            redirect('/appzone');
+        }
+
+        $pdo = app_db();
+        $activation = $pdo->prepare(
+            'SELECT COALESCE(is_active, 0) FROM appzone_activations WHERE app_id = :app_id AND user_id = :user_id'
+        );
+        $activation->execute(['app_id' => $appId, 'user_id' => $user['id']]);
+        if ((int) ($activation->fetchColumn() ?: 0) !== 0) {
+            set_flash_message('error', 'Deactivate this item before unsubscribing.');
+            redirect('/appzone/details?id=' . $appId);
+        }
+        try {
+            $this->packageStorage()->uninstall((int) $user['id'], (int) $appId);
+        } catch (RuntimeException $exception) {
+            set_flash_message('error', 'AppZone could not remove this item from storage: ' . $exception->getMessage());
+            redirect('/appzone/details?id=' . $appId);
+        }
+        $pdo->prepare('DELETE FROM appzone_subscriptions WHERE app_id = :app_id AND user_id = :user_id')
+            ->execute(['app_id' => $appId, 'user_id' => $user['id']]);
+        $pdo->prepare('DELETE FROM appzone_installs WHERE app_id = :app_id AND user_id = :user_id')
+            ->execute(['app_id' => $appId, 'user_id' => $user['id']]);
+        set_flash_message('success', 'Subscription removed.');
+        redirect('/appzone/details?id=' . $appId);
+    }
+
+    public function activation(): void
+    {
+        $user = $this->requireWorkspaceUser();
+        if (!$this->validateCsrf()) {
+            return;
+        }
+        $appId = filter_var($_POST['app_id'] ?? null, FILTER_VALIDATE_INT);
+        $activate = (($_POST['action'] ?? '') === 'activate');
+        if ($appId === false || $appId < 1) {
+            set_flash_message('error', 'Choose a valid AppZone item.');
+            redirect('/appzone');
+        }
+
+        $pdo = app_db();
+        $subscribed = $pdo->prepare(
+            'SELECT 1 FROM appzone_subscriptions WHERE app_id = :app_id AND user_id = :user_id'
+        );
+        $subscribed->execute(['app_id' => $appId, 'user_id' => $user['id']]);
+        if ($activate && $subscribed->fetchColumn() === false) {
+            set_flash_message('error', 'Subscribe before activating this item.');
+            redirect('/appzone/details?id=' . $appId);
+        }
+
+        if ($activate) {
+            try {
+                $this->packageStorage()->install((int) $user['id'], (int) $appId);
+                $now = gmdate('Y-m-d H:i:s');
+                if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+                    $install = $pdo->prepare(
+                        'INSERT IGNORE INTO appzone_installs (app_id, user_id, installed_at)
+                         VALUES (:app_id, :user_id, :installed_at)'
+                    );
+                } else {
+                    $install = $pdo->prepare(
+                        'INSERT INTO appzone_installs (app_id, user_id, installed_at)
+                         VALUES (:app_id, :user_id, :installed_at) ON CONFLICT (app_id, user_id) DO NOTHING'
+                    );
+                }
+                $install->execute(['app_id' => $appId, 'user_id' => $user['id'], 'installed_at' => $now]);
+            } catch (RuntimeException $exception) {
+                set_flash_message('error', $exception->getMessage());
+                redirect('/appzone/details?id=' . $appId);
+            }
+        }
+
+        $now = gmdate('Y-m-d H:i:s');
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $statement = $pdo->prepare(
+                'INSERT INTO appzone_activations (app_id, user_id, is_active, activated_at)
+                 VALUES (:app_id, :user_id, :is_active, :activated_at)
+                 ON DUPLICATE KEY UPDATE is_active = VALUES(is_active), activated_at = VALUES(activated_at)'
+            );
+        } else {
+            $statement = $pdo->prepare(
+                'INSERT INTO appzone_activations (app_id, user_id, is_active, activated_at)
+                 VALUES (:app_id, :user_id, :is_active, :activated_at)
+                 ON CONFLICT (app_id, user_id) DO UPDATE
+                 SET is_active = excluded.is_active, activated_at = excluded.activated_at'
+            );
+        }
+        $statement->execute([
+            'app_id' => $appId,
+            'user_id' => $user['id'],
+            'is_active' => $activate ? 1 : 0,
+            'activated_at' => $activate ? $now : null,
+        ]);
+        set_flash_message('success', $activate ? 'Item activated.' : 'Item deactivated.');
+        redirect('/appzone/details?id=' . $appId);
     }
 
     public function rate(): void
@@ -163,9 +411,15 @@ final class AppZoneController
                  VALUES (:app_id, :user_id, :installed_at)'
             );
         }
+        try {
+            $this->packageStorage()->install((int) $user['id'], (int) $appId);
+        } catch (RuntimeException $exception) {
+            set_flash_message('error', $exception->getMessage());
+            redirect('/appzone/details?id=' . $appId);
+        }
         $install->execute(['app_id' => $appId, 'user_id' => $user['id'], 'installed_at' => $now]);
         set_flash_message('success', 'Free app added to your workspace.');
-        redirect('/appzone');
+        redirect('/appzone/details?id=' . $appId);
     }
 
     public function purchase(): void
@@ -226,7 +480,17 @@ final class AppZoneController
         $descriptionInput = $_POST['description'] ?? '';
         $launchUrlInput = $_POST['launch_url'] ?? '';
         $priceValue = $_POST['price'] ?? '0';
-        if (!is_string($nameInput) || !is_string($descriptionInput) || !is_string($launchUrlInput) || !is_string($priceValue)) {
+        $yearlyValue = $_POST['yearly_price'] ?? '0';
+        $imageInput = $_POST['main_image_url'] ?? '';
+        $developerInput = $_POST['developer_name'] ?? 'GarwinAI';
+        $versionInput = $_POST['current_version'] ?? '1.0.0';
+        $fileSizeInput = $_POST['file_size_bytes'] ?? '0';
+        $productTypeInput = $_POST['product_type'] ?? 'app';
+        $supportsInput = $_POST['supports_launch_url'] ?? '';
+        if (!is_string($nameInput) || !is_string($descriptionInput) || !is_string($launchUrlInput)
+            || !is_string($priceValue) || !is_string($yearlyValue) || !is_string($imageInput)
+            || !is_string($developerInput) || !is_string($versionInput) || !is_string($fileSizeInput)
+            || !is_string($productTypeInput) || !is_string($supportsInput)) {
             set_flash_message('error', 'Enter a name, valid web destination, and price from $0 to $99,999.99.');
             redirect('/admin/appzone');
         }
@@ -235,22 +499,49 @@ final class AppZoneController
         $launchUrl = trim($launchUrlInput);
         $priceInput = trim($priceValue);
         $price = preg_match('/\A\d{1,5}(?:\.\d{1,2})?\z/', $priceInput) ? (int) round((float) $priceInput * 100) : false;
+        $yearlyInput = trim($yearlyValue);
+        $yearlyPrice = preg_match('/\A\d{1,5}(?:\.\d{1,2})?\z/', $yearlyInput) ? (int) round((float) $yearlyInput * 100) : false;
+        $mainImage = trim($imageInput);
+        $developerName = trim($developerInput);
+        $currentVersion = trim($versionInput);
+        $fileSize = filter_var(trim($fileSizeInput), FILTER_VALIDATE_INT);
+        $productType = strtolower(trim($productTypeInput));
+        $supportsUrl = trim($supportsInput);
         if (mb_strlen($name) < 2 || mb_strlen($name) > 120 || mb_strlen($description) > 2000
-            || !$this->isValidLaunchUrl($launchUrl) || $price === false) {
+            || !$this->isValidLaunchUrl($launchUrl) || $price === false || $yearlyPrice === false
+            || ($mainImage !== '' && !$this->isValidLaunchUrl($mainImage))
+            || mb_strlen($developerName) > 120 || mb_strlen($currentVersion) > 64
+            || $fileSize === false || $fileSize < 0
+            || !in_array($productType, ['app', 'widget', 'theme', 'plugin', 'tool'], true)
+            || ($supportsUrl !== '' && !$this->isValidLaunchUrl($supportsUrl))) {
             set_flash_message('error', 'Enter a name, valid web destination, and price from $0 to $99,999.99.');
             redirect('/admin/appzone');
         }
 
         $now = gmdate('Y-m-d H:i:s');
         $statement = app_db()->prepare(
-            'INSERT INTO appzone_items (name, description, launch_url, price_cents, is_published, created_at, updated_at)
-             VALUES (:name, :description, :launch_url, :price_cents, :is_published, :created_at, :updated_at)'
+            'INSERT INTO appzone_items
+             (name, description, launch_url, price_cents, monthly_price_cents, yearly_price_cents,
+              main_image_url, developer_name, current_version, file_size_bytes, product_type,
+              supports_launch_url, is_published, created_at, updated_at)
+             VALUES
+             (:name, :description, :launch_url, :price_cents, :monthly_price_cents, :yearly_price_cents,
+              :main_image_url, :developer_name, :current_version, :file_size_bytes, :product_type,
+              :supports_launch_url, :is_published, :created_at, :updated_at)'
         );
         $statement->execute([
             'name' => $name,
             'description' => $description,
             'launch_url' => $launchUrl,
             'price_cents' => $price,
+            'monthly_price_cents' => $price,
+            'yearly_price_cents' => $yearlyPrice,
+            'main_image_url' => $mainImage,
+            'developer_name' => $developerName !== '' ? $developerName : 'GarwinAI',
+            'current_version' => $currentVersion !== '' ? $currentVersion : '1.0.0',
+            'file_size_bytes' => (int) $fileSize,
+            'product_type' => $productType,
+            'supports_launch_url' => $supportsUrl,
             'is_published' => isset($_POST['is_published']) ? 1 : 0,
             'created_at' => $now,
             'updated_at' => $now,
@@ -297,7 +588,10 @@ final class AppZoneController
         $order = $orders[$sort] ?? $orders['top'];
         $limitSql = $limit > 0 ? ' LIMIT ' . min($limit, 20) : '';
         $statement = app_db()->prepare(
-            'SELECT i.id, i.name, i.description, i.launch_url, i.price_cents, i.view_count, i.purchase_count,
+            'SELECT i.id, i.name, i.description, i.launch_url, i.price_cents, i.monthly_price_cents,
+                    i.yearly_price_cents, i.main_image_url, i.developer_name, i.current_version,
+                    i.file_size_bytes, i.product_type, i.supports_launch_url, i.created_at, i.updated_at,
+                    i.view_count, i.purchase_count,
                     (SELECT COUNT(*) FROM appzone_installs x WHERE x.app_id = i.id) AS install_count,
                     COALESCE((SELECT AVG(r.rating) FROM appzone_ratings r WHERE r.app_id = i.id), 0) AS avg_rating,
                     (SELECT COUNT(*) FROM appzone_ratings r WHERE r.app_id = i.id) AS rating_count,
@@ -346,6 +640,14 @@ final class AppZoneController
         $pdo = app_db();
 
         return new StripeBillingService($pdo, new IntegrationConfigService($pdo, new ApiSecretCipher()));
+    }
+
+    private function packageStorage(): AppZonePackageStorage
+    {
+        return new AppZonePackageStorage(
+            app_db(),
+            new StorageProvisioner(dirname(__DIR__, 3))
+        );
     }
 
     private function requireWorkspaceUser(): array

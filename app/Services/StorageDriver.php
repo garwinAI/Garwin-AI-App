@@ -19,6 +19,8 @@ interface StorageDriver
 
     public function removeEmptyFolderForUser(string $directoryName, string $folderName): void;
 
+    public function removeManagedFolderForUser(string $directoryName, string $folderName): void;
+
     public function storeUploadedFile(
         string $directoryName,
         string $folderName,

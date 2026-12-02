@@ -30,7 +30,8 @@ final class StorageController
         $pdo = app_db();
         $this->ensureSharedDriveTables($pdo);
         $accountStatement = $pdo->prepare(
-            'SELECT storage_key, quota_bytes, used_bytes FROM storage_accounts WHERE user_id = :user_id'
+            'SELECT storage_key, quota_bytes, used_bytes, app_code_quota_bytes, app_code_used_bytes
+             FROM storage_accounts WHERE user_id = :user_id'
         );
         $accountStatement->execute(['user_id' => $user['id']]);
         $account = $accountStatement->fetch(PDO::FETCH_ASSOC);
@@ -48,6 +49,7 @@ final class StorageController
         $selectedFolder = is_string($folderInput) ? trim($folderInput) : '';
         $contents = [];
         $folderIsEmpty = false;
+        $selectedFolderManaged = false;
         if ($teamMode) {
             $selectedFolder = 'Shared Drive';
             $contents = $this->teamDriveContents($pdo, (int) $user['id']);
@@ -64,6 +66,7 @@ final class StorageController
             if (!in_array($selectedFolder, $folders, true)) {
                 redirect('/storage');
             }
+            $selectedFolderManaged = $this->isAppZoneManagedFolder($pdo, (int) $user['id'], $selectedFolder);
             $contents = (new StorageProvisioner(dirname(__DIR__, 3)))->listContents(
                 (string) $account['storage_key'],
                 $selectedFolder
@@ -77,6 +80,17 @@ final class StorageController
                     static fn (array $entry): bool => mb_stripos($entry['name'], $query) !== false
                 ));
             }
+
+        }
+
+        $managedPackagesStatement = $pdo->prepare(
+            'SELECT folder_name, package_size_bytes, app_id
+             FROM appzone_user_packages WHERE user_id = :user_id ORDER BY folder_name'
+        );
+        $managedPackagesStatement->execute(['user_id' => $user['id']]);
+        $managedPackages = [];
+        foreach ($managedPackagesStatement->fetchAll(PDO::FETCH_ASSOC) as $package) {
+            $managedPackages[$package['folder_name']] = $package;
         }
 
         $preferencesStatement = $pdo->prepare('SELECT preferences_json FROM user_preferences WHERE user_id = :user_id');
@@ -95,6 +109,8 @@ final class StorageController
             'searchQuery' => is_string($_GET['q'] ?? null) ? (string) $_GET['q'] : '',
             'flashMessage' => take_flash_message(),
             'folderIsEmpty' => $folderIsEmpty,
+            'selectedFolderManaged' => $selectedFolderManaged,
+            'managedPackages' => $managedPackages,
             'teamMode' => $teamMode,
             'teamMembers' => $teamMembers,
         ]);
@@ -121,6 +137,14 @@ final class StorageController
 
         $pdo = app_db();
         $this->ensureSharedDriveTables($pdo);
+        if ($folderInput !== 'Shared Drive' && $this->isAppZoneManagedFolder($pdo, (int) $user['id'], trim($folderInput))) {
+            set_flash_message('error', 'AppZone-managed package files can only be changed through AppZone.');
+            redirect('/storage?folder=' . rawurlencode(trim($folderInput)));
+        }
+        if (strtolower(trim($fileInput)) === 'sys_storage.sys') {
+            set_flash_message('error', 'sys_storage.sys is system-managed storage metadata.');
+            redirect('/storage?folder=' . rawurlencode(trim($folderInput)));
+        }
         $visibility = in_array($visibilityInput, ['team', 'private', 'shared'], true) ? $visibilityInput : 'team';
         $allowedUsers = [];
         foreach ($allowedUsersInput as $value) {
@@ -169,6 +193,10 @@ final class StorageController
             redirect('/storage');
         }
         $name = trim($nameInput);
+        if (preg_match('/\.(?:app|wgt|thm|plg|tool)\z/i', $name)) {
+            set_flash_message('error', 'AppZone package folders can only be created through AppZone.');
+            redirect('/storage');
+        }
         $pdo = app_db();
         $account = $this->storageAccount($pdo, (int) $user['id']);
         $existing = $pdo->prepare(
@@ -240,6 +268,10 @@ final class StorageController
             redirect('/storage?folder=' . rawurlencode($name));
         }
         $pdo = app_db();
+        if ($this->isAppZoneManagedFolder($pdo, (int) $user['id'], $name)) {
+            set_flash_message('error', 'AppZone-managed package folders can only be removed through AppZone.');
+            redirect('/storage?folder=' . rawurlencode($name));
+        }
         $account = $this->storageAccount($pdo, (int) $user['id']);
         $folder = $pdo->prepare(
             'SELECT 1 FROM storage_folders WHERE user_id = :user_id AND folder_name = :folder_name'
@@ -281,6 +313,14 @@ final class StorageController
             redirect('/storage');
         }
         $folderName = trim($folderInput);
+        if (strtolower($upload['name']) === 'sys_storage.sys') {
+            set_flash_message('error', 'sys_storage.sys is system-managed storage metadata.');
+            redirect('/storage?folder=' . rawurlencode($folderName));
+        }
+        if ($this->isAppZoneManagedFolder(app_db(), (int) $user['id'], $folderName)) {
+            set_flash_message('error', 'AppZone-managed package files can only be changed through AppZone.');
+            redirect('/storage?folder=' . rawurlencode($folderName));
+        }
         if (!$this->folderExists(app_db(), (int) $user['id'], $folderName)) {
             set_flash_message('error', 'Choose a valid storage folder.');
             redirect('/storage');
@@ -364,6 +404,10 @@ final class StorageController
             http_response_code(404);
             echo 'File not found.';
             return;
+        }
+        if (strtolower(trim($fileInput)) === 'sys_storage.sys') {
+            set_flash_message('error', 'sys_storage.sys is system-managed storage metadata.');
+            redirect('/storage?folder=' . rawurlencode(trim($folderInput)));
         }
         $pdo = app_db();
         $this->ensureSharedDriveTables($pdo);
@@ -465,6 +509,10 @@ final class StorageController
             set_flash_message('error', 'Choose a valid storage file.');
             redirect('/storage');
         }
+        if (strtolower(trim($fileInput)) === 'sys_storage.sys') {
+            set_flash_message('error', 'sys_storage.sys is system-managed storage metadata.');
+            redirect('/storage?folder=' . rawurlencode(trim($folderInput)));
+        }
         $pdo = app_db();
         $this->ensureSharedDriveTables($pdo);
         if ($folderInput === 'Shared Drive') {
@@ -502,6 +550,10 @@ final class StorageController
         if (!$this->folderExists($pdo, (int) $user['id'], $folderInput)) {
             set_flash_message('error', 'Choose a valid storage file.');
             redirect('/storage');
+        }
+        if ($this->isAppZoneManagedFolder($pdo, (int) $user['id'], $folderInput)) {
+            set_flash_message('error', 'AppZone-managed package files can only be changed through AppZone.');
+            redirect('/storage?folder=' . rawurlencode($folderInput));
         }
         $account = $this->storageAccount($pdo, (int) $user['id']);
         $storage = $this->storageProvisioner();
@@ -803,6 +855,17 @@ final class StorageController
     {
         $statement = $pdo->prepare(
             'SELECT 1 FROM storage_folders WHERE user_id = :user_id AND folder_name = :folder_name'
+        );
+        $statement->execute(['user_id' => $userId, 'folder_name' => $folderName]);
+
+        return $statement->fetchColumn() !== false;
+    }
+
+    private function isAppZoneManagedFolder(PDO $pdo, int $userId, string $folderName): bool
+    {
+        $statement = $pdo->prepare(
+            'SELECT 1 FROM appzone_user_packages
+             WHERE user_id = :user_id AND folder_name = :folder_name'
         );
         $statement->execute(['user_id' => $userId, 'folder_name' => $folderName]);
 

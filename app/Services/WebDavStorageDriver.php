@@ -105,6 +105,16 @@ final class WebDavStorageDriver implements StorageDriver
         $this->deleteResource([...$this->masterPath(), $directoryName, $folderName]);
     }
 
+    public function removeManagedFolderForUser(string $directoryName, string $folderName): void
+    {
+        $this->validateDirectoryName($directoryName);
+        $this->validateFolderName($folderName);
+        if (!preg_match('/\A[A-Za-z0-9 _-]{1,58}\.(?:app|wgt|thm|plg|tool)\z/', $folderName)) {
+            throw new RuntimeException('Invalid AppZone-managed folder name.');
+        }
+        $this->removeRemoteTree([...$this->masterPath(), $directoryName, $folderName]);
+    }
+
     public function storeUploadedFile(
         string $directoryName,
         string $folderName,
@@ -562,8 +572,8 @@ final class WebDavStorageDriver implements StorageDriver
     private function validateFolderName(string $folderName): void
     {
         if (!preg_match('/\A[A-Za-z0-9 _-]{1,64}\z/', $folderName)
-            || $folderName === '.' || $folderName === '..') {
-            throw new RuntimeException('Folder names may contain letters, numbers, spaces, hyphens, and underscores only.');
+            && !preg_match('/\A[A-Za-z0-9 _-]{1,58}\.(?:app|wgt|thm|plg|tool)\z/', $folderName)) {
+            throw new RuntimeException('Folder names may contain letters, numbers, spaces, hyphens, and underscores, or a supported AppZone suffix.');
         }
     }
 

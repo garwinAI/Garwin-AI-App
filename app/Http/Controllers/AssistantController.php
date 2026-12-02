@@ -107,6 +107,9 @@ final class AssistantController
             'user_id' => $user['id'],
         ]);
 
+        if ($returnAppId !== null) {
+            redirect('/appzone/open?id=' . $returnAppId . '&conversation=' . $conversationId);
+        }
         redirect('/assistant?conversation=' . $conversationId);
     }
 
@@ -159,7 +162,10 @@ final class AssistantController
 
         $promptInput = $_POST['message'] ?? '';
         $conversationInput = $_POST['conversation_id'] ?? '';
-        if (!is_string($promptInput) || !is_string($conversationInput)) {
+        $appContextInput = $_POST['app_context'] ?? '';
+        $returnAppInput = $_POST['return_to_app_id'] ?? '';
+        if (!is_string($promptInput) || !is_string($conversationInput)
+            || !is_string($appContextInput) || !is_string($returnAppInput)) {
             $this->invalidPrompt();
         }
 
@@ -169,6 +175,36 @@ final class AssistantController
         }
 
         $pdo = app_db();
+        $returnAppId = null;
+        if ($returnAppInput !== '') {
+            $validatedAppId = filter_var($returnAppInput, FILTER_VALIDATE_INT);
+            if ($validatedAppId === false || $validatedAppId < 1) {
+                $this->invalidPrompt();
+            }
+            $appStatement = $pdo->prepare(
+                'SELECT 1 FROM appzone_items i
+                 WHERE i.id = :id AND i.is_published = 1
+                   AND (
+                        i.price_cents = 0
+                        OR EXISTS (
+                            SELECT 1 FROM appzone_installs x
+                            WHERE x.app_id = i.id AND x.user_id = :user_id
+                        )
+                   )'
+            );
+            $appStatement->execute(['id' => $validatedAppId, 'user_id' => $user['id']]);
+            if ($appStatement->fetchColumn() === false) {
+                set_flash_message('error', 'That AppZone app is not available.');
+                redirect('/appzone');
+            }
+            $returnAppId = (int) $validatedAppId;
+        }
+
+        $appContext = trim($appContextInput);
+        if ($appContext !== '' && mb_strlen($appContext) <= 12000) {
+            $prompt = "[Shared AppZone app context]\n" . mb_substr($appContext, 0, 12000) . "\n\n[User request]\n" . $prompt;
+        }
+
         $conversationId = null;
         $history = [];
         if ($conversationInput !== '') {

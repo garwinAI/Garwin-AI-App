@@ -21,8 +21,23 @@
         <input type="hidden" name="_token" value="<?= e($csrfToken) ?>">
         <label>App name <input type="text" name="name" maxlength="120" required></label>
         <label>Description <textarea name="description" rows="3" maxlength="2000"></textarea></label>
+        <label>Main image URL <input type="url" name="main_image_url" maxlength="2048" placeholder="https://example.com/preview.png"></label>
         <label>Destination URL <input type="text" name="launch_url" maxlength="2048" placeholder="https://example.com/app or /dashboard" required></label>
-        <label>Price (USD) <input type="number" name="price" min="0" max="99999.99" step="0.01" value="0" required></label>
+        <label>Developer / company <input type="text" name="developer_name" maxlength="120" value="GarwinAI"></label>
+        <label>Product type
+            <select name="product_type">
+                <option value="app">App</option>
+                <option value="widget">Widget</option>
+                <option value="theme">Theme</option>
+                <option value="plugin">Plugin</option>
+                <option value="tool">Tool</option>
+            </select>
+        </label>
+        <label>Supported app URL <input type="text" name="supports_launch_url" maxlength="2048" placeholder="URL for plugin/tool destination"></label>
+        <label>Current version <input type="text" name="current_version" maxlength="64" value="1.0.0"></label>
+        <label>Package/file size (bytes) <input type="number" name="file_size_bytes" min="0" value="0"></label>
+        <label>Monthly price (USD) <input type="number" name="price" min="0" max="99999.99" step="0.01" value="0" required></label>
+        <label>Yearly price (USD) <input type="number" name="yearly_price" min="0" max="99999.99" step="0.01" value="0"></label>
         <label class="checkbox-label"><input type="checkbox" name="is_published" value="1"> Publish immediately</label>
         <button class="button" type="submit">Add listing</button>
     </form>

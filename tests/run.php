@@ -7,12 +7,14 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 use App\Database\Migrator;
 use App\Services\AdminBootstrapService;
 use App\Services\ApiSecretCipher;
+use App\Services\AppZonePackageStorage;
 use App\Services\AuthenticationService;
 use App\Services\DemoUserService;
 use App\Services\IntegrationConfigService;
 use App\Services\MembershipPlanService;
 use App\Services\PlatformLaunchService;
 use App\Services\RegistrationService;
+use App\Services\GlobalSearchService;
 use App\Services\StorageProvisioner;
 use App\Services\StripeBillingService;
 use App\Services\UserIdGenerator;
@@ -105,9 +107,14 @@ assertTrue(
         '003_create_workspace_features.php',
         '004_create_calendar_events.php',
         '005_create_ai_assistant.php',
+        '006_create_wordbase.php',
         '007_create_billing.php',
         '008_create_appzone_checkout.php',
         '009_seed_developer_app.php',
+        '010_add_appzone_marketplace_metadata.php',
+        '011_create_developer_payouts.php',
+        '012_add_developer_company_profile.php',
+        '013_create_appzone_user_packages.php',
     ],
     'Foundation, admin, and workspace migrations must apply.'
 );
@@ -218,6 +225,28 @@ $pdo->prepare(
     'updated_at' => gmdate('Y-m-d H:i:s'),
 ]);
 $appId = (int) $pdo->lastInsertId();
+$packageStorage = new AppZonePackageStorage($pdo, $storage);
+$managedFolderName = $packageStorage->install((int) $user['id'], $appId);
+assertTrue(
+    $managedFolderName === 'Fixture app.app'
+        && (int) $pdo->query('SELECT app_code_quota_bytes FROM storage_accounts WHERE user_id = ' . (int) $user['id'])->fetchColumn() === AppZonePackageStorage::MIN_QUOTA_BYTES,
+    'Installing an AppZone app must create its named managed folder and reserve the minimum app-code quota.'
+);
+$_SESSION = ['user_id' => $user['id']];
+$_GET = ['folder' => $managedFolderName];
+ob_start();
+(new App\Http\Controllers\StorageController())->index();
+$managedStorageHtml = (string) ob_get_clean();
+assertTrue(
+    str_contains($managedStorageHtml, 'AppZone package folder is read-only')
+        && !str_contains($managedStorageHtml, 'action="/storage/upload"'),
+    'AppZone package folders must be visible but read-only in Storage.'
+);
+$packageStorage->uninstall((int) $user['id'], $appId);
+assertTrue(
+    (int) $pdo->query('SELECT COUNT(*) FROM appzone_user_packages WHERE user_id = ' . (int) $user['id'])->fetchColumn() === 0,
+    'AppZone package folders must be removed through AppZone package management.'
+);
 $pdo->prepare(
     'INSERT INTO appzone_ratings (app_id, user_id, rating, created_at, updated_at)
      VALUES (:app_id, :user_id, :rating, :created_at, :updated_at)'
@@ -239,6 +268,61 @@ assertTrue(
     (int) $pdo->query('SELECT COUNT(*) FROM appzone_installs WHERE app_id = ' . $appId)->fetchColumn() === 1,
     'An AppZone app can only be installed once per user.'
 );
+$pdo->prepare(
+    'INSERT INTO appzone_activations (app_id, user_id, is_active, activated_at)
+     VALUES (:app_id, :user_id, 1, :activated_at)'
+)->execute(['app_id' => $appId, 'user_id' => $user['id'], 'activated_at' => gmdate('Y-m-d H:i:s')]);
+
+$now = gmdate('Y-m-d H:i:s');
+$pdo->prepare(
+    'INSERT INTO wordbase_documents (user_id, title, content, created_at, updated_at)
+     VALUES (:user_id, :title, :content, :created_at, :updated_at)'
+)->execute([
+    'user_id' => $user['id'],
+    'title' => 'Fixture planning',
+    'content' => 'A searchable project note',
+    'created_at' => $now,
+    'updated_at' => $now,
+]);
+$pdo->prepare(
+    'INSERT INTO calendar_events (user_id, title, description, starts_at, ends_at, created_at, updated_at)
+     VALUES (:user_id, :title, :description, :starts_at, :ends_at, :created_at, :updated_at)'
+)->execute([
+    'user_id' => $user['id'],
+    'title' => 'Fixture review',
+    'description' => 'Weekly project review',
+    'starts_at' => '2026-11-18 10:00:00',
+    'ends_at' => '2026-11-18 11:00:00',
+    'created_at' => $now,
+    'updated_at' => $now,
+]);
+$pdo->prepare(
+    'INSERT INTO ai_conversations (user_id, title, created_at, updated_at)
+     VALUES (:user_id, :title, :created_at, :updated_at)'
+)->execute([
+    'user_id' => $user['id'],
+    'title' => 'Fixture assistant',
+    'created_at' => $now,
+    'updated_at' => $now,
+]);
+$search = new GlobalSearchService($pdo);
+$fixtureResults = $search->search((int) $user['id'], 'Fixture');
+assertTrue(
+    count($fixtureResults['documents']) === 1
+        && count($fixtureResults['calendar']) === 1
+        && count($fixtureResults['conversations']) === 1
+        && count($fixtureResults['apps']) === 1,
+    'Global search must find matching documents, calendar events, conversations, and published apps.'
+);
+$emptySearch = $search->search((int) $user['id'], 'unlikely-result-phrase');
+assertTrue(
+    $emptySearch['documents'] === []
+        && $emptySearch['calendar'] === []
+        && $emptySearch['conversations'] === []
+        && $emptySearch['apps'] === []
+        && $emptySearch['folders'] === [],
+    'Global search must return empty result groups for unmatched queries.'
+);
 
 $_SESSION = ['user_id' => $user['id']];
 $_GET = [];
@@ -257,8 +341,47 @@ $developerHtml = (string) ob_get_clean();
 assertTrue(
     str_contains($developerHtml, 'Developer App') && str_contains($developerHtml, 'manifest.json')
         && str_contains($developerHtml, 'Never execute developer-supplied PHP')
+        && str_contains($developerHtml, 'Desktop executables cannot run in the browser')
+        && str_contains($developerHtml, 'AppZone package and launch acceptance criteria')
+        && str_contains($developerHtml, 'AVAILABLE BALANCE')
+        && str_contains($developerHtml, 'Routing number')
+        && str_contains($developerHtml, 'SSN or EIN')
+        && str_contains($developerHtml, 'GarwinAI-AppZone-Developer-Terms-v1')
+        && str_contains($developerHtml, '12%')
         && str_contains($developerHtml, '<pre><code>'),
-    'The Developer App must render the package guide, examples, and server-code safety rules.'
+    'The Developer App must render the package guide, launch boundaries, acceptance criteria, and server-code safety rules.'
+);
+assertTrue(
+    str_contains($developerHtml, 'Developer company profile')
+        && str_contains($developerHtml, 'Support email')
+        && str_contains($developerHtml, 'AppZone dashboard')
+        && str_contains($developerHtml, 'Most subscribed')
+        && str_contains($developerHtml, 'Most recent')
+        && str_contains($developerHtml, 'sys_storage.sys'),
+    'The Developer App must show separate company identity, developer analytics, and AppZone code storage.'
+);
+$_GET = ['id' => (string) $appId];
+ob_start();
+(new App\Http\Controllers\AppZoneController())->open();
+$appZoneLaunchHtml = (string) ob_get_clean();
+assertTrue(
+    str_contains($appZoneLaunchHtml, 'id="appzone-app-frame"')
+        && str_contains($appZoneLaunchHtml, 'garwin.app.context')
+        && str_contains($appZoneLaunchHtml, 'Share app context')
+        && str_contains($appZoneLaunchHtml, 'https://example.test/app'),
+    'AppZone must open published apps in a framed workspace with an opt-in Assistant bridge.'
+);
+$_GET = ['id' => (string) $appId];
+ob_start();
+(new App\Http\Controllers\AppZoneController())->details();
+$appZoneDetailsHtml = (string) ob_get_clean();
+assertTrue(
+    str_contains($appZoneDetailsHtml, 'Monthly')
+        && str_contains($appZoneDetailsHtml, 'Yearly')
+        && str_contains($appZoneDetailsHtml, 'Current version')
+        && str_contains($appZoneDetailsHtml, 'Other releases')
+        && str_contains($appZoneDetailsHtml, 'Subscribe'),
+    'AppZone item details must show marketplace metadata, billing toggle, releases, and subscription controls.'
 );
 ob_start();
 (new App\Http\Controllers\DashboardController())->index();

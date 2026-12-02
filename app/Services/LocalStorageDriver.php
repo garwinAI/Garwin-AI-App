@@ -138,6 +138,15 @@ final class LocalStorageDriver implements StorageDriver
         }
     }
 
+    public function removeManagedFolderForUser(string $directoryName, string $folderName): void
+    {
+        if (!preg_match('/\A[A-Za-z0-9 _-]{1,58}\.(?:app|wgt|thm|plg|tool)\z/', $folderName)) {
+            throw new RuntimeException('Invalid AppZone-managed folder name.');
+        }
+        $path = $this->folderPath($directoryName, $folderName);
+        $this->removeTree($path);
+    }
+
     public function storeUploadedFile(
         string $directoryName,
         string $folderName,
@@ -257,8 +266,9 @@ final class LocalStorageDriver implements StorageDriver
 
     private function validateFolderName(string $folderName): void
     {
-        if (!preg_match('/\A[A-Za-z0-9 _-]{1,64}\z/', $folderName) || $folderName === '.' || $folderName === '..') {
-            throw new RuntimeException('Folder names may contain letters, numbers, spaces, hyphens, and underscores only.');
+        if (!preg_match('/\A[A-Za-z0-9 _-]{1,64}\z/', $folderName)
+            && !preg_match('/\A[A-Za-z0-9 _-]{1,58}\.(?:app|wgt|thm|plg|tool)\z/', $folderName)) {
+            throw new RuntimeException('Folder names may contain letters, numbers, spaces, hyphens, and underscores, or a supported AppZone suffix.');
         }
     }
 

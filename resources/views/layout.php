@@ -70,9 +70,9 @@ if ($user !== null && !$user['is_admin']) {
                         <a class="workspace-shortcut <?= $currentPath === '/dashboard' ? 'active' : '' ?>" href="/dashboard" aria-label="Dashboard" title="Dashboard" <?= $currentPath === '/dashboard' ? 'aria-current="page"' : '' ?>>
                             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></svg>
                         </a>
-                        <button class="workspace-shortcut" type="button" aria-label="Search" title="Search — coming soon" disabled>
+                        <a class="workspace-shortcut <?= $currentPath === '/search' ? 'active' : '' ?>" href="/search" aria-label="Search" title="Search" <?= $currentPath === '/search' ? 'aria-current="page"' : '' ?>>
                             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg>
-                        </button>
+                        </a>
                         <a class="workspace-shortcut <?= $currentPath === '/calendar' ? 'active' : '' ?>" href="/calendar" aria-label="Calendar" title="Calendar" <?= $currentPath === '/calendar' ? 'aria-current="page"' : '' ?>>
                             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>
                         </a>

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Database;
 
-use App\Support\Env;
 use PDO;
 use PDOException;
 use RuntimeException;
@@ -17,13 +16,7 @@ final class Migrator
 
     private function shouldApplyMigration(string $name): bool
     {
-        $optionalMigrations = ['006_create_wordbase.php'];
-        if (!in_array($name, $optionalMigrations, true)) {
-            return true;
-        }
-
-        $value = Env::get('APP_ENABLE_OPTIONAL_MIGRATIONS', 'false');
-        return filter_var($value, FILTER_VALIDATE_BOOLEAN);
+        return true;
     }
 
     /** @return list<string> */

@@ -2,7 +2,7 @@
     <div>
         <p class="eyebrow">YOUR WORKSPACE</p>
         <h1>Storage</h1>
-        <p class="page-subtitle"><?= number_format((int) $account['used_bytes'] / 1073741824, 2) ?> GB of <?= number_format((int) $account['quota_bytes'] / 1073741824, 0) ?> GB used</p>
+        <p class="page-subtitle"><?= number_format((int) $account['used_bytes'] / 1073741824, 2) ?> GB of <?= number_format((int) $account['quota_bytes'] / 1073741824, 0) ?> GB used · ACSD / Drive <?= e($account['storage_key']) ?></p>
     </div>
 </section>
 
@@ -33,6 +33,11 @@
         </div>
 
         <?php if ($selectedFolder === ''): ?>
+            <div class="storage-system-metadata">
+                <span aria-hidden="true">▤</span>
+                <div><strong>sys_storage.sys</strong><small>AppZone code storage: <?= number_format((int) $account['app_code_used_bytes'] / 107374182, 2) ?> / <?= number_format((int) $account['app_code_quota_bytes'] / 107374182, 2) ?> × 0.10 GB reserved · maximum 0.50 GB</small></div>
+                <span class="storage-item-meta">System managed</span>
+            </div>
             <form class="storage-create-folder" method="post" action="/storage/folders">
                 <input type="hidden" name="_token" value="<?= e($csrfToken) ?>">
                 <label for="new-folder-name">New folder</label>
@@ -47,13 +52,20 @@
                         <a class="storage-item storage-folder-item" href="/storage?folder=<?= rawurlencode($folder) ?>">
                             <span class="storage-item-icon" aria-hidden="true">▰</span>
                             <span class="storage-item-name"><?= e($folder) ?></span>
-                            <span class="storage-item-meta">Folder</span>
+                            <?php if (isset($managedPackages[$folder])): ?>
+                                <span class="storage-item-meta">AppZone managed · <?= number_format((int) $managedPackages[$folder]['package_size_bytes']) ?> bytes · read-only</span>
+                            <?php else: ?>
+                                <span class="storage-item-meta">Folder</span>
+                            <?php endif; ?>
                         </a>
                     <?php endforeach; ?>
                 </div>
             <?php endif; ?>
         <?php else: ?>
             <div class="storage-folder-actions">
+                <?php if ($selectedFolderManaged): ?>
+                    <p class="storage-managed-notice">This AppZone package folder is read-only. Package content and removal are managed from AppZone.</p>
+                <?php else: ?>
                 <form class="storage-upload-form" method="post" action="/storage/upload" enctype="multipart/form-data">
                     <input type="hidden" name="_token" value="<?= e($csrfToken) ?>">
                     <input type="hidden" name="folder" value="<?= e($selectedFolder) ?>">
@@ -69,7 +81,15 @@
                         <button class="button button-small button-danger" type="submit">Delete empty folder</button>
                     </form>
                 <?php endif; ?>
+                <?php endif; ?>
             </div>
+            <?php if ($selectedFolder === 'System'): ?>
+                <div class="storage-system-metadata">
+                    <span aria-hidden="true">▤</span>
+                    <div><strong>sys_storage.sys</strong><small>AppZone code storage allocation and package inventory metadata</small></div>
+                    <span class="storage-item-meta">System managed</span>
+                </div>
+            <?php endif; ?>
             <?php if ($contents === []): ?>
                 <p class="storage-empty"><?= $searchQuery !== '' ? 'No matching items.' : 'This folder is empty.' ?></p>
             <?php else: ?>
@@ -86,12 +106,16 @@
                                 <span class="storage-item-icon" aria-hidden="true">▤</span>
                                 <a class="storage-item-name" href="/storage/download?folder=<?= rawurlencode($selectedFolder) ?>&amp;file=<?= rawurlencode($entry['name']) ?>"><?= e($entry['name']) ?></a>
                                 <span class="storage-item-meta"><?= number_format((int) $entry['size']) ?> bytes · <?= e(gmdate('M j, Y', (int) $entry['modified_at'])) ?></span>
-                                <form method="post" action="/storage/delete" data-confirm="Delete this file?">
-                                    <input type="hidden" name="_token" value="<?= e($csrfToken) ?>">
-                                    <input type="hidden" name="folder" value="<?= e($selectedFolder) ?>">
-                                    <input type="hidden" name="file" value="<?= e($entry['name']) ?>">
-                                    <button class="icon-button storage-delete-button" type="submit" aria-label="Delete <?= e($entry['name']) ?>" title="Delete file">×</button>
-                                </form>
+                                <?php if (!$selectedFolderManaged): ?>
+                                    <form method="post" action="/storage/delete" data-confirm="Delete this file?">
+                                        <input type="hidden" name="_token" value="<?= e($csrfToken) ?>">
+                                        <input type="hidden" name="folder" value="<?= e($selectedFolder) ?>">
+                                        <input type="hidden" name="file" value="<?= e($entry['name']) ?>">
+                                        <button class="icon-button storage-delete-button" type="submit" aria-label="Delete <?= e($entry['name']) ?>" title="Delete file">×</button>
+                                    </form>
+                                <?php else: ?>
+                                    <span class="storage-item-meta">AppZone managed</span>
+                                <?php endif; ?>
                             </div>
                         <?php endif; ?>
                     <?php endforeach; ?>

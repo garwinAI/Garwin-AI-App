@@ -1,9 +1,13 @@
 <article class="appzone-item">
     <div class="appzone-item-top">
-        <span class="appzone-item-icon" aria-hidden="true">▦</span>
+        <?php if (trim((string) ($item['main_image_url'] ?? '')) !== ''): ?>
+            <img class="appzone-item-image" src="<?= e($item['main_image_url']) ?>" alt="">
+        <?php else: ?>
+            <span class="appzone-item-icon" aria-hidden="true">▦</span>
+        <?php endif; ?>
         <span class="appzone-price"><?= (int) $item['price_cents'] === 0 ? 'Free' : '$' . number_format((int) $item['price_cents'] / 100, 2) ?></span>
     </div>
-    <h3><?= e($item['name']) ?></h3>
+    <h3><a href="/appzone/details?id=<?= e((string) $item['id']) ?>"><?= e($item['name']) ?></a></h3>
     <p class="appzone-description"><?= e($item['description']) ?></p>
     <div class="appzone-rating-summary" aria-label="<?= number_format((float) $item['avg_rating'], 1) ?> out of 5 stars from <?= e((string) $item['rating_count']) ?> ratings">
         <span class="stars-display" aria-hidden="true">
@@ -44,7 +48,7 @@
             </form>
         <?php endif; ?>
         <?php if ((int) $item['installed'] > 0 || (int) $item['price_cents'] === 0): ?>
-            <a href="/appzone/open?id=<?= e((string) $item['id']) ?>" target="_blank" rel="noopener noreferrer">Visit app ↗</a>
+            <a href="/appzone/details?id=<?= e((string) $item['id']) ?>">Manage item</a>
         <?php else: ?>
             <span class="installed-label">Purchase required</span>
         <?php endif; ?>
