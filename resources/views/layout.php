@@ -24,7 +24,7 @@ if (!$user['is_admin']) {
     $navigation = (new App\Services\NavigationService(app_db()))->forUser($user);
 }
 
-/** One sidebar destination: icon + label, with an optional pin toggle and expand button. */
+/** One primary navigation destination: icon + label, with optional pin and expand controls. */
 $navRow = static function (string $href, string $label, string $iconName, ?string $pinKey = null, ?string $treeId = null, bool $active = false, ?string $tileColor = null) use ($icon, $navigation, $csrfToken, $currentUri): string {
     $html = '<div class="nav-row">';
     $html .= '<a class="nav-link' . ($active ? ' active' : '') . '" href="' . e($href) . '" title="' . e($label) . '"' . ($active ? ' aria-current="page"' : '') . '>'
@@ -47,18 +47,99 @@ $navRow = static function (string $href, string $label, string $iconName, ?strin
     return $html . '</div>';
 };
 $isOn = static fn (string $key): bool => $navigation !== null && !in_array($key, $navigation['inactive'], true);
-$item = static function (string $key) use ($navigation, $navRow, $isActive, $isOn): string {
+$item = static function (string $key, ?bool $active = null) use ($navigation, $navRow, $isActive, $isOn): string {
     if (!$isOn($key)) {
         return '';
     }
     $entry = $navigation['items'][$key];
 
-    return $navRow($entry['href'], $entry['label'], $entry['icon'], $key, null, $isActive($entry['href']));
+    return $navRow($entry['href'], $entry['label'], $entry['icon'], $key, null, $active ?? $isActive($entry['href']));
 };
+$modulePane = null;
+if ($navigation !== null) {
+    $moduleKey = match (true) {
+        str_starts_with($currentPath, '/messenger') => 'messenger',
+        $currentPath === '/calendar' => 'calendar',
+        $currentPath === '/storage' => 'storage',
+        $currentPath === '/apps' => 'apps',
+        $currentPath === '/help' => 'help',
+        in_array($currentPath, ['/settings', '/billing', '/profile'], true) => 'settings',
+        $currentPath === '/team' => 'team',
+        $currentPath === '/appzone' => 'appzone',
+        $currentPath === '/wordbase' => 'wordbase',
+        $currentPath === '/spreadsheets' => 'spreadsheets',
+        $currentPath === '/codebase' => 'codebase',
+        $currentPath === '/developer' => 'developer',
+        default => 'assistant',
+    };
+    $modulePaneConfig = [
+        'assistant' => ['label' => 'Assistant', 'icon' => 'robot', 'links' => [
+            ['label' => 'New chat', 'href' => '/assistant', 'icon' => 'robot'],
+            ['label' => 'Recent queries', 'href' => '/assistant#assistant-history', 'icon' => 'robot'],
+            ['label' => 'Project folders', 'href' => '/assistant#assistant-projects', 'icon' => 'folder'],
+        ]],
+        'messenger' => ['label' => 'Messenger', 'icon' => 'mail-new', 'links' => [
+            ['label' => 'Unread', 'href' => '/messenger?view=new', 'icon' => 'mail-new', 'count' => $navigation['messageCounts']['new']],
+            ['label' => 'Read', 'href' => '/messenger?view=read', 'icon' => 'mail-read', 'count' => $navigation['messageCounts']['read']],
+            ['label' => 'Important', 'href' => '/messenger?view=priority', 'icon' => 'priority', 'count' => $navigation['messageCounts']['priority']],
+            ['label' => 'Sent', 'href' => '/messenger?view=sent', 'icon' => 'mail-read', 'count' => $navigation['messageCounts']['sent']],
+            ['label' => 'Trash', 'href' => '/messenger?view=trash', 'icon' => 'trash', 'count' => $navigation['messageCounts']['trash']],
+            ['label' => 'Compose', 'href' => '/messenger/compose', 'icon' => 'compose'],
+        ]],
+        'calendar' => ['label' => 'Calander', 'icon' => 'calendar', 'links' => [
+            ['label' => 'Calendar view', 'href' => '/calendar', 'icon' => 'calendar'],
+            ['label' => 'Add event', 'href' => '/calendar#event-form', 'icon' => 'calendar'],
+        ]],
+        'apps' => ['label' => 'Apps', 'icon' => 'apps', 'links' => [
+            ['label' => 'Wordbase', 'href' => '/wordbase', 'icon' => 'wordbase'],
+            ['label' => 'Spreadsheets', 'href' => '/spreadsheets', 'icon' => 'spreadsheets'],
+            ['label' => 'Codebase', 'href' => '/codebase', 'icon' => 'codebase'],
+            ['label' => 'Notes', 'href' => '/wordbase?view=notes', 'icon' => 'note'],
+            ['label' => 'AppZone', 'href' => '/appzone', 'icon' => 'appzone'],
+        ]],
+        'storage' => ['label' => 'Storage', 'subtitle' => $navigation['driveLabel'], 'icon' => 'storage', 'links' => [
+            ['label' => 'My Drive', 'href' => '/storage', 'icon' => 'drive'],
+            ['label' => 'Create folder', 'href' => '/storage#new-folder-name', 'icon' => 'folder'],
+        ]],
+        'help' => ['label' => 'Help', 'icon' => 'help', 'links' => [
+            ['label' => 'Documentation', 'href' => '/help#documentation', 'icon' => 'pages'],
+            ['label' => 'Contact support', 'href' => 'mailto:' . $supportEmail, 'icon' => 'headset'],
+        ]],
+        'settings' => ['label' => 'Settings', 'icon' => 'settings', 'links' => [
+            ['label' => 'Workspace settings', 'href' => '/settings', 'icon' => 'settings'],
+            ['label' => 'Billing', 'href' => '/billing', 'icon' => 'billing'],
+            ['label' => 'Account profile', 'href' => '/profile', 'icon' => 'users'],
+        ]],
+        'team' => ['label' => 'Team', 'icon' => 'users', 'links' => [
+            ['label' => 'Team members', 'href' => '/team', 'icon' => 'users'],
+        ]],
+        'appzone' => ['label' => 'AppZone', 'icon' => 'appzone', 'links' => [
+            ['label' => 'Browse apps', 'href' => '/appzone', 'icon' => 'appzone'],
+            ['label' => 'Your apps', 'href' => '/apps', 'icon' => 'apps'],
+        ]],
+        'wordbase' => ['label' => 'Wordbase', 'icon' => 'wordbase', 'links' => [
+            ['label' => 'Documents', 'href' => '/wordbase', 'icon' => 'wordbase'],
+            ['label' => 'Notes', 'href' => '/wordbase?view=notes', 'icon' => 'note'],
+        ]],
+        'spreadsheets' => ['label' => 'Spreadsheets', 'icon' => 'spreadsheets', 'links' => [
+            ['label' => 'Open Spreadsheets', 'href' => '/spreadsheets', 'icon' => 'spreadsheets'],
+        ]],
+        'codebase' => ['label' => 'Codebase', 'icon' => 'codebase', 'links' => [
+            ['label' => 'Open Codebase', 'href' => '/codebase', 'icon' => 'codebase'],
+        ]],
+        'developer' => ['label' => 'Developer', 'icon' => 'developer', 'links' => [
+            ['label' => 'Developer tools', 'href' => '/developer', 'icon' => 'developer'],
+        ]],
+    ];
+    $modulePane = $modulePaneConfig[$moduleKey] ?? $modulePaneConfig['assistant'];
+}
 ?>
-    <div class="app-shell" data-app-shell>
+    <div class="app-shell<?= $modulePane !== null ? ' has-module-pane' : '' ?>" data-app-shell>
         <header class="topbar">
             <button class="topbar-toggle topbar-menu" type="button" data-sidebar-toggle aria-controls="app-sidebar" aria-expanded="false" aria-label="Open the menu" title="Menu"><?= $icon('sidebar') ?></button>
+            <?php if ($modulePane !== null): ?>
+                <button class="topbar-toggle topbar-module-menu" type="button" data-module-pane-mobile-toggle aria-controls="app-module-pane" aria-expanded="false" aria-label="Open module navigation" title="Module navigation"><?= $icon('apps') ?></button>
+            <?php endif; ?>
             <?php if ($navigation !== null): $newMessages = (int) $navigation['messageCounts']['new']; $topLink = static function (string $href, string $label, string $iconName, bool $active = false, string $extra = '') use ($icon): string {
                 return '<a class="topbar-pin' . ($active ? ' active' : '') . '" href="' . e($href) . '" title="' . e($label) . '" aria-label="' . e($label) . '"' . ($active ? ' aria-current="page"' : '') . '>' . $icon($iconName) . $extra . '</a>';
             }; ?>
@@ -74,7 +155,7 @@ $item = static function (string $key) use ($navigation, $navRow, $isActive, $isO
                     </details>
                     <?= $topLink('mailto:' . $supportEmail, 'Contact support', 'headset') ?>
                     <?php if ($isOn('calendar')): ?><?= $topLink('/calendar', 'Calendar', 'calendar', $isActive('/calendar')) ?><?php endif; ?>
-                    <?php if ($isOn('assistant')): ?><?= $topLink('/assistant', 'AI Assistant', 'robot', $isActive('/assistant')) ?><?php endif; ?>
+                    <?php if ($isOn('assistant')): ?><?= $topLink('/assistant', 'Assistant', 'robot', $isActive('/assistant')) ?><?php endif; ?>
                 </nav>
                 <div class="topbar-datetime" data-topbar-clock aria-live="off"><span data-topbar-date></span><span class="topbar-time" data-topbar-time></span></div>
                 <div class="topbar-right">
@@ -95,9 +176,14 @@ $item = static function (string $key) use ($navigation, $navRow, $isActive, $isO
 
         <aside class="sidebar" id="app-sidebar" aria-label="Main navigation">
             <div class="sidebar-head">
-                <a class="brand sidebar-brand" href="<?= $user['is_admin'] ? '/admin' : '/dashboard' ?>" aria-label="Garwin AI home"><span>Garwin</span><strong>AI</strong></a>
+                <a class="brand sidebar-brand" href="<?= $user['is_admin'] ? '/admin' : '/assistant' ?>" aria-label="Garwin AI home"><span>Garwin</span><strong>AI</strong></a>
                 <button class="sidebar-toggle" type="button" data-sidebar-toggle aria-controls="app-sidebar" aria-expanded="true" aria-label="Collapse the sidebar to icons" title="Collapse to icons"><?= $icon('sidebar') ?></button>
             </div>
+            <?php if ($navigation !== null): ?>
+                <div class="sidebar-create">
+                    <?php require __DIR__ . '/partials/create-menu.php'; ?>
+                </div>
+            <?php endif; ?>
             <nav class="sidebar-nav">
                 <?php if ($navigation === null): ?>
                     <div class="nav-group" data-nav-group="administration">
@@ -109,75 +195,14 @@ $item = static function (string $key) use ($navigation, $navRow, $isActive, $isO
                             <?= $navRow('/admin/appzone', 'AppZone catalog', 'appzone', null, null, $currentPath === '/admin/appzone') ?>
                         </div>
                     </div>
-                <?php else: $counts = $navigation['messageCounts']; ?>
-                    <div class="nav-group" data-nav-group="workspace">
-                        <button class="nav-section-toggle" type="button" data-group-toggle aria-expanded="true"><span>Workspace</span><?= $icon('chevron') ?></button>
-                        <div class="nav-group-items">
-                            <?= $item('dashboard') ?>
-                            <?= $item('assistant') ?>
-                            <?php if ($isOn('storage')): ?>
-                            <div class="nav-tree" data-nav-tree="storage">
-                                <?= $navRow('/storage', 'Storage', 'storage', 'storage', 'nav-storage-items', $isActive('/storage')) ?>
-                                <div class="nav-children" id="nav-storage-items">
-                                    <a class="nav-sublink" href="/storage" title="<?= e($navigation['driveLabel']) ?>"><?= icon_tile('drive', 'xs') ?><span class="nav-text"><?= e($navigation['driveLabel']) ?></span></a>
-                                </div>
-                            </div>
-                            <?php endif; ?>
-                            <?= $item('calendar') ?>
-                            <?php if ($isOn('messenger')): ?>
-                            <div class="nav-tree" data-nav-tree="messenger">
-                                <?= $navRow('/messenger', 'Messenger', 'messenger', 'messenger', 'nav-messenger-items', false) ?>
-                                <div class="nav-children" id="nav-messenger-items">
-                                    <?php foreach (['new' => ['New', 'mail-new'], 'read' => ['Read', 'mail-read'], 'priority' => ['Priority', 'priority']] as $viewKey => [$viewLabel, $viewIcon]): $subActive = $currentPath === '/messenger' && $currentView === $viewKey; ?>
-                                        <a class="nav-sublink <?= $subActive ? 'active' : '' ?>" href="/messenger?view=<?= $viewKey ?>" <?= $subActive ? 'aria-current="page"' : '' ?>><?= icon_tile($viewIcon, 'xs') ?><span class="nav-text"><?= $viewLabel ?></span><span class="nav-count <?= $viewKey === 'new' && $counts['new'] > 0 ? 'highlight' : '' ?>"><?= $counts[$viewKey] ?></span></a>
-                                    <?php endforeach; ?>
-                                    <a class="nav-sublink <?= $currentPath === '/messenger/compose' ? 'active' : '' ?>" href="/messenger/compose"><?= icon_tile('compose', 'xs') ?><span class="nav-text">Compose New Message</span></a>
-                                </div>
-                            </div>
-                            <?php endif; ?>
-                        </div>
-                    </div>
-                    <div class="nav-group" data-nav-group="apps">
-                        <button class="nav-section-toggle" type="button" data-group-toggle aria-expanded="true"><span>Apps</span><?= $icon('chevron') ?></button>
-                        <div class="nav-group-items">
-                            <?= $item('wordbase') ?>
-                            <?= $item('spreadsheets') ?>
-                            <?= $item('codebase') ?>
-                            <?php if (isset($navigation['items']['developer'])): ?><?= $item('developer') ?><?php endif; ?>
-                            <?php foreach ($navigation['otherApps'] as $app): ?>
-                                <?= $navRow($app['launch_url'], $app['name'], 'app') ?>
-                            <?php endforeach; ?>
-                        </div>
-                    </div>
-                    <div class="nav-group" data-nav-group="pages">
-                        <button class="nav-section-toggle" type="button" data-group-toggle aria-expanded="true"><span>Pages</span><?= $icon('chevron') ?></button>
-                        <div class="nav-group-items">
-                            <?php foreach ($navigation['pages'] as $navPage): $navPageActive = $currentPath === '/pages/view' && (int) ($_GET['id'] ?? 0) === $navPage['id']; ?>
-                                <?= $navRow('/pages/view?id=' . $navPage['id'], $navPage['title'], App\Services\WorkspacePageService::TYPES[$navPage['page_type']]['icon'] ?? 'pages', null, null, $navPageActive) ?>
-                            <?php endforeach; ?>
-                            <?php if ($navigation['pages'] === []): ?>
-                                <p class="nav-empty">No pages yet. Add one from the <?= $icon('more') ?> Pages menu.</p>
-                            <?php endif; ?>
-                        </div>
-                    </div>
-                    <?php if ($navigation['menuLinks'] !== []): ?>
-                        <div class="nav-group" data-nav-group="links">
-                            <button class="nav-section-toggle" type="button" data-group-toggle aria-expanded="true"><span>Links</span><?= $icon('chevron') ?></button>
-                            <div class="nav-group-items">
-                                <?php foreach ($navigation['menuLinks'] as $menuLink): $external = !str_starts_with($menuLink['url'], '/'); ?>
-                                    <div class="nav-row"><a class="nav-link" href="<?= e($menuLink['url']) ?>" title="<?= e($menuLink['label']) ?>"<?= $external ? ' target="_blank" rel="noopener noreferrer"' : '' ?>><?= icon_tile($menuLink['icon'], 'sm', $menuLink['color']) ?><span class="nav-text"><?= e($menuLink['label']) ?></span></a></div>
-                                <?php endforeach; ?>
-                            </div>
-                        </div>
-                    <?php endif; ?>
-                    <div class="nav-standalone">
-                        <?= $item('appzone') ?>
-                    </div>
-                    <div class="nav-bottom">
-                        <?= $navRow('/billing', 'Billing & membership', 'billing', null, null, $isActive('/billing')) ?>
-                        <?= $navRow('/settings', 'Settings', 'settings', null, null, $isActive('/settings')) ?>
-                        <div class="nav-mobile-only"><?= $navRow('mailto:' . $supportEmail, 'Help & support', 'help') ?></div>
-                    </div>
+                <?php else: ?>
+                    <?= $navRow('/assistant', 'Assistant', 'robot', null, null, $isActive('/assistant')) ?>
+                    <?= $navRow('/messenger', 'Messenger', 'mail-new', null, null, $isActive('/messenger')) ?>
+                    <?= $navRow('/calendar', 'Calander', 'calendar', null, null, $isActive('/calendar')) ?>
+                    <?= $navRow('/apps', 'Apps', 'apps', null, null, $isActive('/apps')) ?>
+                    <?= $navRow('/storage', 'Storage', 'storage', null, null, $isActive('/storage')) ?>
+                    <?= $navRow('/help', 'Help', 'help', null, null, $isActive('/help')) ?>
+                    <?= $navRow('/settings', 'Settings', 'settings', null, null, $isActive('/settings')) ?>
                 <?php endif; ?>
             </nav>
             <div class="sidebar-footer">
@@ -195,7 +220,117 @@ $item = static function (string $key) use ($navigation, $navRow, $isActive, $isO
         </aside>
         <div class="sidebar-backdrop" data-sidebar-backdrop></div>
 
-        <main class="main-content">
+        <?php if ($modulePane !== null): ?>
+            <aside class="module-pane" id="app-module-pane" aria-label="<?= e($modulePane['label']) ?> navigation">
+                <button class="module-pane-toggle" type="button" data-module-pane-toggle aria-controls="app-module-pane" aria-expanded="true" aria-label="Minimize module window" title="Minimize window"><?= $icon('sidebar') ?></button>
+                <div class="module-pane-identity">
+                    <?= icon_tile($modulePane['icon'], 'lg') ?>
+                    <h2><?= e($modulePane['label']) ?></h2>
+                    <?php if (isset($modulePane['subtitle'])): ?><p class="module-pane-subtitle"><?= e($modulePane['subtitle']) ?></p><?php endif; ?>
+                </div>
+                <?php if ($moduleKey === 'calendar' && isset($month)): ?>
+                    <section class="module-pane-calendar-form" id="event-form">
+                        <div class="module-pane-form-heading">
+                            <p class="eyebrow"><?= $editingEvent === null ? 'PLAN AHEAD' : 'EDIT EVENT' ?></p>
+                            <h3><?= $editingEvent === null ? 'Create an event' : 'Update event' ?></h3>
+                        </div>
+                        <form class="settings-form" method="post" action="/calendar/events">
+                            <input type="hidden" name="_token" value="<?= e($csrfToken) ?>">
+                            <input type="hidden" name="month" value="<?= e($month) ?>">
+                            <input type="hidden" name="event_id" value="<?= e((string) ($editingEvent['id'] ?? '')) ?>">
+                            <label>
+                                Event title
+                                <input type="text" name="title" maxlength="120" required value="<?= e((string) ($editingEvent['title'] ?? '')) ?>">
+                            </label>
+                            <label>
+                                Description
+                                <textarea name="description" rows="3" maxlength="2000"><?= e((string) ($editingEvent['description'] ?? '')) ?></textarea>
+                            </label>
+                            <label>
+                                Starts (UTC)
+                                <input type="datetime-local" name="starts_at" required value="<?= e(isset($editingEvent['starts_at']) ? str_replace(' ', 'T', substr($editingEvent['starts_at'], 0, 16)) : '') ?>">
+                            </label>
+                            <label>
+                                Ends (UTC)
+                                <input type="datetime-local" name="ends_at" required value="<?= e(isset($editingEvent['ends_at']) ? str_replace(' ', 'T', substr($editingEvent['ends_at'], 0, 16)) : '') ?>">
+                            </label>
+                            <button class="button button-small" type="submit"><?= $editingEvent === null ? 'Create event' : 'Save changes' ?></button>
+                        </form>
+                        <?php if ($editingEvent !== null): ?>
+                            <form class="calendar-delete-form" method="post" action="/calendar/events/delete" data-confirm="Delete this event?">
+                                <input type="hidden" name="_token" value="<?= e($csrfToken) ?>">
+                                <input type="hidden" name="month" value="<?= e($month) ?>">
+                                <input type="hidden" name="event_id" value="<?= e((string) $editingEvent['id']) ?>">
+                                <button class="button button-small button-danger" type="submit">Delete event</button>
+                            </form>
+                        <?php endif; ?>
+                    </section>
+                <?php elseif ($moduleKey === 'assistant' && isset($conversations, $projectFolders)): ?>
+                    <div class="module-pane-assistant">
+                        <a class="assistant-new-chat" href="/assistant"><span aria-hidden="true">+</span> New chat</a>
+                        <form class="assistant-history-search" method="get" action="/assistant" role="search">
+                            <label class="sr-only" for="assistant-search">Search recent queries</label>
+                            <input id="assistant-search" type="search" name="search" value="<?= e($searchTerm ?? '') ?>" placeholder="Search">
+                        </form>
+                        <h3 id="assistant-history">Recent queries</h3>
+                        <?php if ($conversations === []): ?>
+                            <p class="assistant-history-empty">Your conversations will appear here.</p>
+                        <?php else: ?>
+                            <nav class="assistant-query-list" aria-label="Recent queries">
+                                <?php foreach ($conversations as $item): ?>
+                                    <details class="assistant-query <?= $conversation !== null && (int) $conversation['id'] === (int) $item['id'] ? 'active' : '' ?>">
+                                        <summary>
+                                            <a class="assistant-history-link" href="/assistant?conversation=<?= (int) $item['id'] ?>" <?= $conversation !== null && (int) $conversation['id'] === (int) $item['id'] ? 'aria-current="page"' : '' ?>><?= e($item['title']) ?></a>
+                                        </summary>
+                                        <div class="assistant-query-actions">
+                                            <form method="post" action="/assistant/rename">
+                                                <input type="hidden" name="_token" value="<?= e($csrfToken) ?>">
+                                                <input type="hidden" name="conversation_id" value="<?= (int) $item['id'] ?>">
+                                                <label class="sr-only" for="query-title-<?= (int) $item['id'] ?>">Rename query</label>
+                                                <input id="query-title-<?= (int) $item['id'] ?>" type="text" name="title" value="<?= e($item['title']) ?>" maxlength="80" required>
+                                                <button type="submit">Rename</button>
+                                            </form>
+                                            <form method="post" action="/assistant/delete" data-confirm="Delete this conversation?">
+                                                <input type="hidden" name="_token" value="<?= e($csrfToken) ?>">
+                                                <input type="hidden" name="conversation_id" value="<?= (int) $item['id'] ?>">
+                                                <button type="submit">Delete</button>
+                                            </form>
+                                        </div>
+                                    </details>
+                                <?php endforeach; ?>
+                            </nav>
+                        <?php endif; ?>
+                        <h3 class="assistant-project-heading" id="assistant-projects">Project folders</h3>
+                        <?php if ($projectFolders === []): ?>
+                            <p class="assistant-history-empty">Create a folder in Storage to organize projects.</p>
+                        <?php else: ?>
+                            <nav class="assistant-project-list" aria-label="Project folders">
+                                <?php foreach ($projectFolders as $folder): ?>
+                                    <a href="/storage?folder=<?= rawurlencode((string) $folder) ?>"><?= icon_tile('folder', 'xs') ?><span><?= e($folder) ?></span></a>
+                                <?php endforeach; ?>
+                            </nav>
+                        <?php endif; ?>
+                    </div>
+                <?php else: ?>
+                    <nav class="module-pane-nav" aria-label="<?= e($modulePane['label']) ?> links">
+                        <?php foreach ($modulePane['links'] as $moduleLink): ?>
+                            <a class="module-pane-link" href="<?= e($moduleLink['href']) ?>" title="<?= e($moduleLink['label']) ?>">
+                                <?= icon_tile($moduleLink['icon'], 'sm') ?>
+                                <span><?= e($moduleLink['label']) ?></span>
+                                <?php if (isset($moduleLink['count'])): ?><span class="module-pane-count"><?= (int) $moduleLink['count'] ?></span><?php endif; ?>
+                            </a>
+                        <?php endforeach; ?>
+                    </nav>
+                <?php endif; ?>
+                <div class="pane-resizer module-pane-resizer" data-pane-resizer data-pane-key="module" data-pane-property="--module-width" data-pane-side="left" data-pane-default="236" data-pane-min="175" data-pane-max="380" data-pane-main-min="360" data-pane-root="shell" data-pane-offset="0" role="separator" aria-orientation="vertical" aria-label="Resize module and main windows" aria-valuemin="175" aria-valuemax="380" aria-valuenow="236" tabindex="0" title="Drag to resize"></div>
+            </aside>
+            <div class="module-pane-backdrop" data-module-pane-backdrop></div>
+        <?php endif; ?>
+
+        <main class="main-content" id="app-main-content">
+            <div class="main-pane-toolbar">
+                <button class="main-pane-toggle" type="button" data-main-pane-toggle aria-controls="app-main-content" aria-expanded="true" aria-label="Minimize main window" title="Minimize main window"><?= $icon('sidebar') ?></button>
+            </div>
             <?php $shellFlash = isset($flashMessage) ? null : take_flash_message(); ?>
             <div class="workspace"><?php if ($shellFlash !== null): ?><div class="admin-alert <?= e($shellFlash['type']) ?>" role="status"><?= e($shellFlash['message']) ?></div><?php endif; ?><?= $content ?></div>
         </main>

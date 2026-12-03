@@ -6,39 +6,33 @@ return static function (PDO $pdo): void {
     $catalog = [
         [
             'name' => 'Garwin Developer',
-            'description' => 'Developer documentation and package standards for Garwin apps, widgets, and themes.',
+            'description' => 'Developer documentation and package standards for Garwin apps.',
             'launch_url' => '/developer',
             'price_cents' => 0,
         ],
         [
-            'name' => 'Focus Timer',
-            'description' => 'A lightweight widget for planning work blocks, breaks, and deep-focus sessions.',
-            'launch_url' => '/dashboard',
+            'name' => 'Wordbase',
+            'description' => 'Write and organize documents, notes, and project plans.',
+            'launch_url' => '/wordbase',
             'price_cents' => 0,
         ],
         [
-            'name' => 'Weather Tile',
-            'description' => 'A small dashboard widget for current conditions, forecasts, and quick weather summaries.',
-            'launch_url' => '/dashboard',
+            'name' => 'Spreadsheets',
+            'description' => 'Organize tables, budgets, and calculations in your workspace.',
+            'launch_url' => '/spreadsheets',
             'price_cents' => 0,
         ],
         [
-            'name' => 'Night Pulse',
-            'description' => 'A dark, focused theme pack with calmer contrast, accent colors, and a streamlined layout.',
-            'launch_url' => '/settings',
+            'name' => 'Codebase',
+            'description' => 'Keep code projects and development notes organized.',
+            'launch_url' => '/codebase',
             'price_cents' => 0,
         ],
         [
-            'name' => 'Client Brief',
-            'description' => 'An app for summaries, action items, and shared meeting notes from the workspace.',
-            'launch_url' => '/dashboard',
-            'price_cents' => 0,
-        ],
-        [
-            'name' => 'Skyline Glass',
-            'description' => 'A polished theme collection with airy surfaces, glass edges, and bright workspace accents.',
-            'launch_url' => '/settings',
-            'price_cents' => 0,
+            'name' => 'Research Desk',
+            'description' => 'A demo paid app listing for researching and organizing project references.',
+            'launch_url' => 'https://example.com/apps/research-desk',
+            'price_cents' => 499,
         ],
     ];
 

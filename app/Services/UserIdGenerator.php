@@ -9,7 +9,9 @@ use RuntimeException;
 
 final class UserIdGenerator
 {
-    private const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    private const DIGITS = '0123456789';
+    private const UPPERCASE = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    private const LOWERCASE = 'abcdefghijklmnopqrstuvwxyz';
 
     public function __construct(private readonly PDO $pdo)
     {
@@ -18,13 +20,21 @@ final class UserIdGenerator
     public function generate(): string
     {
         $check = $this->pdo->prepare('SELECT 1 FROM users WHERE user_id = :user_id LIMIT 1');
-        $alphabetLength = strlen(self::ALPHABET);
 
         for ($attempt = 0; $attempt < 20; $attempt++) {
             $candidate = '';
-            for ($position = 0; $position < 9; $position++) {
-                $candidate .= self::ALPHABET[random_int(0, $alphabetLength - 1)];
+            foreach ([self::DIGITS, self::UPPERCASE, self::LOWERCASE] as $characters) {
+                for ($position = 0; $position < 3; $position++) {
+                    $candidate .= $characters[random_int(0, strlen($characters) - 1)];
+                }
             }
+
+            $characters = str_split($candidate);
+            for ($index = count($characters) - 1; $index > 0; $index--) {
+                $swapIndex = random_int(0, $index);
+                [$characters[$index], $characters[$swapIndex]] = [$characters[$swapIndex], $characters[$index]];
+            }
+            $candidate = implode('', $characters);
 
             $check->execute(['user_id' => $candidate]);
             if ($check->fetchColumn() === false) {

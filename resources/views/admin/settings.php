@@ -21,7 +21,7 @@
         <div>
             <p class="eyebrow">MEMBERSHIP CATALOG</p>
             <h2>Plans, pricing &amp; limits</h2>
-            <p>Changes apply to new checkouts immediately and update storage and AI budgets for current members of the edited plan.</p>
+            <p>Changes apply to new checkouts immediately and update storage and AI token allowances for current members of the edited plan. AI token conversion: $1 = 1,000 tokens.</p>
         </div>
     </section>
     <section class="provider-grid">
@@ -40,8 +40,8 @@
                     <label for="plan-<?= e($plan['plan_key']) ?>-storage">Storage quota (GB)
                         <input id="plan-<?= e($plan['plan_key']) ?>-storage" type="number" name="storage_gb" min="1" max="100000" value="<?= e((string) (int) round($plan['storage_quota_bytes'] / 1073741824)) ?>" required>
                     </label>
-                    <label for="plan-<?= e($plan['plan_key']) ?>-ai">Monthly AI budget (USD)
-                        <input id="plan-<?= e($plan['plan_key']) ?>-ai" type="number" name="ai_budget" min="0" max="100000" step="0.01" value="<?= e(number_format($plan['ai_budget_cents'] / 100, 2, '.', '')) ?>" required>
+                    <label for="plan-<?= e($plan['plan_key']) ?>-ai">Monthly AI tokens
+                        <input id="plan-<?= e($plan['plan_key']) ?>-ai" type="number" name="ai_tokens" min="0" max="100000000" step="1" value="<?= e((string) $plan['ai_budget_tokens']) ?>" required>
                     </label>
                     <label for="plan-<?= e($plan['plan_key']) ?>-seats">Included team seats
                         <input id="plan-<?= e($plan['plan_key']) ?>-seats" type="number" name="team_seats" min="0" max="10000" value="<?= e((string) $plan['team_seats']) ?>" required>

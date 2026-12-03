@@ -39,11 +39,12 @@ final class OpenAiChatService
         }
         $messages[] = ['role' => 'user', 'content' => $prompt];
 
-        $estimatedCost = 0;
+        $reservationId = null;
         if ($this->budgetService !== null && $this->userId !== null) {
-            $estimatedCost = $this->budgetService->estimateRequestCost($history, $prompt);
-            if (!$this->budgetService->reserve($this->userId, $estimatedCost)) {
-                throw new RuntimeException('You\'ve reached your monthly AI Assistant usage limit. Your available AI budget for this billing period has been used.');
+            $estimatedTokens = $this->budgetService->estimateRequestTokens($history, $prompt);
+            $reservationId = $this->budgetService->reserve($this->userId, $estimatedTokens);
+            if ($reservationId === null) {
+                throw new RuntimeException('You have used your available AI tokens. Purchase a token package or try again when your monthly allowance refreshes.');
             }
         }
 
@@ -54,16 +55,16 @@ final class OpenAiChatService
                 'max_tokens' => 1000,
             ]);
         } catch (RuntimeException $exception) {
-            if ($this->budgetService !== null && $this->userId !== null && $estimatedCost > 0) {
-                $this->budgetService->release($this->userId, $estimatedCost);
+            if ($this->budgetService !== null && $this->userId !== null && $reservationId !== null) {
+                $this->budgetService->release($this->userId, $reservationId);
             }
 
             throw $exception;
         }
 
         if ($result['status'] < 200 || $result['status'] >= 300) {
-            if ($this->budgetService !== null && $this->userId !== null && $estimatedCost > 0) {
-                $this->budgetService->release($this->userId, $estimatedCost);
+            if ($this->budgetService !== null && $this->userId !== null && $reservationId !== null) {
+                $this->budgetService->release($this->userId, $reservationId);
             }
 
             $message = match ($result['status']) {
@@ -77,8 +78,8 @@ final class OpenAiChatService
         try {
             $response = json_decode($result['body'], true, 512, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
-            if ($this->budgetService !== null && $this->userId !== null && $estimatedCost > 0) {
-                $this->budgetService->release($this->userId, $estimatedCost);
+            if ($this->budgetService !== null && $this->userId !== null && $reservationId !== null) {
+                $this->budgetService->release($this->userId, $reservationId);
             }
             throw new RuntimeException('The AI provider returned an empty or invalid response.');
         }
@@ -88,18 +89,25 @@ final class OpenAiChatService
             ? $choices[0]['message']['content']
             : null;
         if (!is_string($content) || trim($content) === '') {
-            if ($this->budgetService !== null && $this->userId !== null && $estimatedCost > 0) {
-                $this->budgetService->release($this->userId, $estimatedCost);
+            if ($this->budgetService !== null && $this->userId !== null && $reservationId !== null) {
+                $this->budgetService->release($this->userId, $reservationId);
             }
             throw new RuntimeException('The AI provider returned an empty or invalid response.');
         }
 
-        if ($this->budgetService !== null && $this->userId !== null && $estimatedCost > 0) {
+        if ($this->budgetService !== null && $this->userId !== null && $reservationId !== null) {
             $usage = $response['usage'] ?? [];
-            $promptTokens = max(0, (int) ($usage['prompt_tokens'] ?? 0));
-            $completionTokens = max(0, (int) ($usage['completion_tokens'] ?? 0));
-            $actualCost = max(1, (int) ceil(($promptTokens + $completionTokens) / 80));
-            $this->budgetService->settle($this->userId, $estimatedCost, $actualCost);
+            if (!is_array($usage) || !is_int($usage['prompt_tokens'] ?? null)
+                || !is_int($usage['completion_tokens'] ?? null)
+                || $usage['prompt_tokens'] < 0 || $usage['completion_tokens'] < 0) {
+                $this->budgetService->release($this->userId, $reservationId);
+                throw new RuntimeException('The AI provider did not return valid token usage data.');
+            }
+            $this->budgetService->settle(
+                $this->userId,
+                $reservationId,
+                $usage['prompt_tokens'] + $usage['completion_tokens']
+            );
         }
 
         return trim($content);

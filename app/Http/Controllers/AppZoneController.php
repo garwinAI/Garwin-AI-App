@@ -25,7 +25,11 @@ final class AppZoneController
 
         $sortInput = $_GET['sort'] ?? 'top';
         $sort = is_string($sortInput) ? $sortInput : 'top';
-        $apps = $this->apps($user['id'], $sort);
+        $searchInput = $_GET['q'] ?? '';
+        $search = is_string($searchInput) ? mb_substr(trim($searchInput), 0, 100) : '';
+        $priceInput = $_GET['price'] ?? 'all';
+        $priceFilter = is_string($priceInput) && in_array($priceInput, ['all', 'free', 'paid'], true) ? $priceInput : 'all';
+        $apps = $this->apps($user['id'], $sort, 0, $search, $priceFilter);
         $topItems = $this->apps($user['id'], 'top', 4);
         $mostViewed = $this->apps($user['id'], 'viewed', 4);
         $mostPurchased = $this->apps($user['id'], 'purchased', 4);
@@ -38,6 +42,8 @@ final class AppZoneController
             'mostViewed' => $mostViewed,
             'mostPurchased' => $mostPurchased,
             'sort' => $sort,
+            'search' => $search,
+            'priceFilter' => $priceFilter,
             'checkoutState' => is_string($_GET['checkout'] ?? null) ? $_GET['checkout'] : '',
             'flashMessage' => take_flash_message(),
         ]);
@@ -56,7 +62,7 @@ final class AppZoneController
         $item = $pdo->prepare('SELECT launch_url, price_cents FROM appzone_items WHERE id = :id AND is_published = 1');
         $item->execute(['id' => $appId]);
         $row = $item->fetch(PDO::FETCH_ASSOC);
-        if ($row === false) {
+        if ($row === false || !$this->isAppLaunchUrl((string) $row['launch_url'])) {
             set_flash_message('error', 'That app is unavailable or requires checkout.');
             redirect('/appzone');
         }
@@ -139,13 +145,14 @@ final class AppZoneController
         }
 
         $pdo = app_db();
-        $item = $pdo->prepare('SELECT price_cents FROM appzone_items WHERE id = :id AND is_published = 1');
+        $item = $pdo->prepare('SELECT price_cents, launch_url FROM appzone_items WHERE id = :id AND is_published = 1');
         $item->execute(['id' => $appId]);
-        $price = $item->fetchColumn();
-        if ($price === false) {
+        $itemRow = $item->fetch(PDO::FETCH_ASSOC);
+        if ($itemRow === false || !$this->isAppLaunchUrl((string) $itemRow['launch_url'])) {
             set_flash_message('error', 'That AppZone item is not available.');
             redirect('/appzone');
         }
+        $price = $itemRow['price_cents'];
         if ((int) $price !== 0) {
             set_flash_message('error', 'Paid items must be purchased through Stripe Checkout.');
             redirect('/appzone');
@@ -177,6 +184,14 @@ final class AppZoneController
 
         $appId = filter_var($_POST['app_id'] ?? null, FILTER_VALIDATE_INT);
         if ($appId === false || $appId < 1) {
+            set_flash_message('error', 'That AppZone item is not available.');
+            redirect('/appzone');
+        }
+
+        $item = app_db()->prepare('SELECT launch_url FROM appzone_items WHERE id = :id AND is_published = 1');
+        $item->execute(['id' => $appId]);
+        $launchUrl = $item->fetchColumn();
+        if (!is_string($launchUrl) || !$this->isAppLaunchUrl($launchUrl)) {
             set_flash_message('error', 'That AppZone item is not available.');
             redirect('/appzone');
         }
@@ -284,7 +299,7 @@ final class AppZoneController
     }
 
     /** @return list<array<string, mixed>> */
-    private function apps(int $userId, string $sort, int $limit = 0): array
+    private function apps(int $userId, string $sort, int $limit = 0, string $search = '', string $priceFilter = 'all'): array
     {
         $orders = [
             'top' => 'avg_rating DESC, rating_count DESC, name ASC',
@@ -296,6 +311,18 @@ final class AppZoneController
         ];
         $order = $orders[$sort] ?? $orders['top'];
         $limitSql = $limit > 0 ? ' LIMIT ' . min($limit, 20) : '';
+        $where = ["i.is_published = 1", "i.launch_url NOT IN ('/dashboard', '/settings')"];
+        $params = ['rating_user_id' => $userId, 'install_user_id' => $userId];
+        if ($search !== '') {
+            $where[] = '(i.name LIKE :search_name OR i.description LIKE :search_description)';
+            $params['search_name'] = '%' . $search . '%';
+            $params['search_description'] = '%' . $search . '%';
+        }
+        if ($priceFilter === 'free') {
+            $where[] = 'i.price_cents = 0';
+        } elseif ($priceFilter === 'paid') {
+            $where[] = 'i.price_cents > 0';
+        }
         $statement = app_db()->prepare(
             'SELECT i.id, i.name, i.description, i.launch_url, i.price_cents, i.view_count, i.purchase_count,
                     (SELECT COUNT(*) FROM appzone_installs x WHERE x.app_id = i.id) AS install_count,
@@ -303,9 +330,9 @@ final class AppZoneController
                     (SELECT COUNT(*) FROM appzone_ratings r WHERE r.app_id = i.id) AS rating_count,
                     COALESCE((SELECT r.rating FROM appzone_ratings r WHERE r.app_id = i.id AND r.user_id = :rating_user_id), 0) AS user_rating,
                     (SELECT COUNT(*) FROM appzone_installs x WHERE x.app_id = i.id AND x.user_id = :install_user_id) AS installed
-             FROM appzone_items i WHERE i.is_published = 1 ORDER BY ' . $order . $limitSql
+             FROM appzone_items i WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . $order . $limitSql
         );
-        $statement->execute(['rating_user_id' => $userId, 'install_user_id' => $userId]);
+        $statement->execute($params);
 
         return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
@@ -339,6 +366,11 @@ final class AppZoneController
         $host = parse_url($trimmed, PHP_URL_HOST);
 
         return is_string($host) && $host !== '' && filter_var($trimmed, FILTER_VALIDATE_URL) !== false;
+    }
+
+    private function isAppLaunchUrl(string $launchUrl): bool
+    {
+        return !in_array($launchUrl, ['/dashboard', '/settings'], true);
     }
 
     private function billingService(): StripeBillingService

@@ -1,7 +1,7 @@
 <section class="page-heading">
     <div>
         <p class="eyebrow">PRODUCTIVITY</p>
-        <h1>Wordbase</h1>
+        <h1><?= $isNotesView ? 'Notes' : 'Wordbase' ?></h1>
         <p class="page-subtitle">Draft notes, ideas, and project writing in a private workspace.</p>
     </div>
     <form method="post" action="/wordbase/save" style="display:inline;">

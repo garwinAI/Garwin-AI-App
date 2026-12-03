@@ -23,8 +23,7 @@ final class NavigationService
 
     /** Built-in destinations. Developer is added only when installed from AppZone. */
     private const ITEMS = [
-        'dashboard' => ['label' => 'Dashboard', 'href' => '/dashboard', 'icon' => 'dashboard'],
-        'assistant' => ['label' => 'AI Assistant', 'href' => '/assistant', 'icon' => 'assistant'],
+        'assistant' => ['label' => 'Assistant', 'href' => '/assistant', 'icon' => 'robot'],
         'storage' => ['label' => 'Storage', 'href' => '/storage', 'icon' => 'storage'],
         'calendar' => ['label' => 'Calendar', 'href' => '/calendar', 'icon' => 'calendar'],
         'messenger' => ['label' => 'Messenger', 'href' => '/messenger', 'icon' => 'messenger'],
@@ -32,6 +31,7 @@ final class NavigationService
         'spreadsheets' => ['label' => 'Spreadsheets', 'href' => '/spreadsheets', 'icon' => 'spreadsheets'],
         'codebase' => ['label' => 'Codebase', 'href' => '/codebase', 'icon' => 'codebase'],
         'appzone' => ['label' => 'AppZone', 'href' => '/appzone', 'icon' => 'appzone'],
+        'team' => ['label' => 'Team', 'href' => '/team', 'icon' => 'users'],
         'developer' => ['label' => 'Developer', 'href' => '/developer', 'icon' => 'developer'],
     ];
 
@@ -40,7 +40,7 @@ final class NavigationService
 
     /** Apps that appear in the Apps menu, with what each one does. Developer only when installed. */
     private const APP_DESCRIPTIONS = [
-        'assistant' => 'Chat with the AI Assistant.',
+        'assistant' => 'Chat with Assistant.',
         'wordbase' => 'Write docs, notes and plans.',
         'spreadsheets' => 'Tables, budgets and formulas.',
         'codebase' => 'Write and organize code.',
@@ -82,6 +82,8 @@ final class NavigationService
         if (!$developerInstalled) {
             unset($items['developer']);
         }
+        $teamSummary = (new TeamService($this->pdo))->navigationSummary($userId);
+        $items['team']['label'] = 'Team ' . $teamSummary['memberCount'] . '/' . $teamSummary['seatLimit'];
 
         $inactive = $this->inactiveKeys($userId);
         $pins = array_values(array_filter(
@@ -102,6 +104,7 @@ final class NavigationService
             'menuLinks' => $this->menuLinks($userId),
             'driveLabel' => 'USD-' . $user['user_id'] . '-001',
             'messageCounts' => $this->messageCounts($userId),
+            'teamSummary' => $teamSummary,
         ];
     }
 
@@ -381,18 +384,35 @@ final class NavigationService
         ));
     }
 
-    /** @return array{new: int, read: int, priority: int} */
+    /** @return array{new: int, read: int, priority: int, sent: int, trash: int} */
     private function messageCounts(int $userId): array
     {
         try {
             $statement = $this->pdo->prepare(
                 'SELECT
-                    SUM(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END) AS new_count,
-                    SUM(CASE WHEN read_at IS NOT NULL THEN 1 ELSE 0 END) AS read_count,
-                    SUM(CASE WHEN is_priority = 1 THEN 1 ELSE 0 END) AS priority_count
-                 FROM messages WHERE recipient_user_id = :user_id'
+                    SUM(CASE WHEN m.recipient_user_id = :recipient_id AND m.recipient_trashed_at IS NULL AND m.recipient_deleted_at IS NULL AND m.read_at IS NULL THEN 1 ELSE 0 END) AS new_count,
+                    SUM(CASE WHEN m.recipient_user_id = :read_recipient_id AND m.recipient_trashed_at IS NULL AND m.recipient_deleted_at IS NULL AND m.read_at IS NOT NULL THEN 1 ELSE 0 END) AS read_count,
+                    SUM(CASE WHEN m.recipient_user_id = :priority_recipient_id AND m.recipient_trashed_at IS NULL AND m.recipient_deleted_at IS NULL AND m.is_priority = 1 THEN 1 ELSE 0 END) AS priority_count,
+                    SUM(CASE WHEN m.sender_user_id = :sender_id AND m.sender_trashed_at IS NULL AND m.sender_deleted_at IS NULL THEN 1 ELSE 0 END) AS sent_count,
+                    SUM(CASE WHEN (m.recipient_user_id = :trash_recipient_id AND m.recipient_trashed_at IS NOT NULL AND m.recipient_deleted_at IS NULL)
+                               OR (m.sender_user_id = :trash_sender_id AND m.sender_trashed_at IS NOT NULL AND m.sender_deleted_at IS NULL)
+                             THEN 1 ELSE 0 END) AS trash_count
+                 FROM messages m
+                 JOIN team_members sender_team ON sender_team.user_id = m.sender_user_id
+                 JOIN team_members recipient_team ON recipient_team.user_id = m.recipient_user_id
+                 WHERE (m.recipient_user_id = :user_id OR m.sender_user_id = :sender_filter_id)
+                   AND sender_team.team_id = recipient_team.team_id'
             );
-            $statement->execute(['user_id' => $userId]);
+            $statement->execute([
+                'recipient_id' => $userId,
+                'read_recipient_id' => $userId,
+                'priority_recipient_id' => $userId,
+                'sender_id' => $userId,
+                'sender_filter_id' => $userId,
+                'trash_recipient_id' => $userId,
+                'trash_sender_id' => $userId,
+                'user_id' => $userId,
+            ]);
             $row = $statement->fetch(PDO::FETCH_ASSOC) ?: [];
         } catch (PDOException) {
             $row = [];
@@ -402,6 +422,8 @@ final class NavigationService
             'new' => (int) ($row['new_count'] ?? 0),
             'read' => (int) ($row['read_count'] ?? 0),
             'priority' => (int) ($row['priority_count'] ?? 0),
+            'sent' => (int) ($row['sent_count'] ?? 0),
+            'trash' => (int) ($row['trash_count'] ?? 0),
         ];
     }
 }

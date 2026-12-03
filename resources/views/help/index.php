@@ -7,17 +7,17 @@
 </section>
 
 <section class="help-list">
-    <div class="settings-card">
+    <div class="settings-card" id="documentation">
         <h2>The top bar</h2>
-        <p>On the left: your profile, Messenger, notifications, support, Calendar and the AI Assistant. On the right: up to 5 apps you've pinned, then Help and Settings.</p>
+        <p>On the left: your profile, Messenger, notifications, support, Calendar and Assistant. On the right: up to 5 apps you've pinned, then Help and Settings.</p>
     </div>
     <div class="settings-card">
         <h2>Pinning apps</h2>
         <p>Hover an app in the sidebar and click the pin to add it to the top bar. Click it again to unpin. The top bar holds up to 5 pinned apps.</p>
     </div>
     <div class="settings-card">
-        <h2>The sidebar</h2>
-        <p>Click the button next to the Garwin AI logo to close the sidebar to icons. Drag its right edge to make it any width; double-click the edge to reset it.</p>
+        <h2>Windows and sidebars</h2>
+        <p>Use each window's control to minimize or restore it. Drag the light-grey divider between the navigation, module window and main window to adjust their widths. Your layout is saved in this browser.</p>
     </div>
     <div class="settings-card">
         <h2>Still stuck?</h2>

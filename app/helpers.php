@@ -113,3 +113,16 @@ function icon_tile(string $name, string $size = '', ?string $color = null): stri
     return '<span class="icon-tile tile-' . $color . ($size !== '' ? ' icon-tile-' . e($size) : '') . '" aria-hidden="true">'
         . icon_svg($name, 'icon-tile-svg') . '</span>';
 }
+
+function user_avatar(int|string $userId, string $name, string $size = ''): string
+{
+    $parts = preg_split('/\s+/u', trim($name), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $initials = $parts === [] ? '?' : mb_strtoupper(mb_substr($parts[0], 0, 1));
+    if (count($parts) > 1) {
+        $initials .= mb_strtoupper(mb_substr($parts[count($parts) - 1], 0, 1));
+    }
+    $color = hexdec(substr(hash('sha256', (string) $userId), 0, 8)) % 8;
+    $class = 'avatar user-avatar avatar-color-' . $color . ($size !== '' ? ' avatar-' . e($size) : '');
+
+    return '<span class="' . $class . '" title="' . e($name) . '" aria-label="' . e($name) . '">' . e($initials) . '</span>';
+}

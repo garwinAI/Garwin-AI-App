@@ -103,13 +103,14 @@ final class RegistrationService
             ]);
 
             $budget = $this->pdo->prepare(
-                'INSERT INTO ai_budgets (user_id, budget_cents, spent_cents, period_starts_at, created_at, updated_at)
-                 VALUES (:user_id, :budget_cents, :spent_cents, :period_starts_at, :created_at, :updated_at)'
+                'INSERT INTO ai_budgets
+                 (user_id, budget_cents, spent_cents, budget_tokens, spent_tokens, purchased_tokens,
+                  period_starts_at, created_at, updated_at)
+                 VALUES (:user_id, 0, 0, :budget_tokens, 0, 0, :period_starts_at, :created_at, :updated_at)'
             );
             $budget->execute([
                 'user_id' => $internalId,
-                'budget_cents' => $freePlan['ai_budget_cents'],
-                'spent_cents' => 0,
+                'budget_tokens' => $freePlan['ai_budget_tokens'],
                 'period_starts_at' => gmdate('Y-m-01 00:00:00'),
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -123,7 +124,7 @@ final class RegistrationService
                 'user_id' => $internalId,
                 'storage_key' => $directoryName,
                 'quota_bytes' => $freePlan['storage_quota_bytes'],
-                'used_bytes' => 0,
+                'used_bytes' => StorageProvisioner::SYSTEM_FILES_BYTES,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);

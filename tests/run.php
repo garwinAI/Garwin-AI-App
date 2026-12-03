@@ -15,6 +15,7 @@ use App\Services\PlatformLaunchService;
 use App\Services\RegistrationService;
 use App\Services\StorageProvisioner;
 use App\Services\StripeBillingService;
+use App\Services\TeamService;
 use App\Services\UserIdGenerator;
 use App\Support\Env;
 
@@ -23,6 +24,14 @@ function assertTrue(bool $condition, string $message): void
     if (!$condition) {
         throw new RuntimeException($message);
     }
+}
+
+function hasBalancedUserIdCharacters(string $userId): bool
+{
+    return preg_match('/\A[A-Za-z0-9]{9}\z/', $userId) === 1
+        && preg_match_all('/[0-9]/', $userId) === 3
+        && preg_match_all('/[A-Z]/', $userId) === 3
+        && preg_match_all('/[a-z]/', $userId) === 3;
 }
 
 function app_db(): PDO
@@ -110,6 +119,11 @@ assertTrue(
         '009_seed_developer_app.php',
         '010_create_messages.php',
         '011_create_workspace_pages.php',
+        '012_create_teams.php',
+        '013_add_ai_token_credits.php',
+        '014_seed_appzone_apps.php',
+        '015_reserve_system_files_storage.php',
+        '016_message_mailboxes.php',
     ],
     'Foundation, admin, and workspace migrations must apply.'
 );
@@ -117,6 +131,10 @@ assertTrue(
     (new Migrator($pdo))->migrate(dirname(__DIR__) . '/database/migrations') === [],
     'Applied migrations must be idempotent.'
 );
+$legacyStoreItems = (int) $pdo->query(
+    "SELECT COUNT(*) FROM appzone_items WHERE is_published = 1 AND launch_url IN ('/dashboard', '/settings')"
+)->fetchColumn();
+assertTrue($legacyStoreItems === 0, 'Legacy widget and theme listings must be unpublished from AppZone.');
 
 $storageRoot = sys_get_temp_dir() . '/garwinai-test-' . bin2hex(random_bytes(8));
 putenv('GARWIN_STORAGE_PATH=' . $storageRoot);
@@ -143,7 +161,7 @@ $user = $registration->register(
     true
 );
 
-assertTrue((bool) preg_match('/\A[A-Za-z0-9]{9}\z/', $user['user_id']), 'Public user IDs must be nine alphanumeric characters.');
+assertTrue(hasBalancedUserIdCharacters($user['user_id']), 'Public user IDs must contain exactly three digits, uppercase letters, and lowercase letters.');
 assertTrue($user['email'] === 'test.user@example.com', 'Emails must be normalized before storage.');
 $userRow = $pdo->query('SELECT password_hash FROM users WHERE id = ' . (int) $user['id'])->fetch();
 assertTrue(password_verify('correct horse battery staple', $userRow['password_hash']), 'Passwords must be hashed with a supported secure algorithm.');
@@ -168,9 +186,16 @@ foreach ($relatedRecords as $table => $expected) {
     } elseif ($table === 'dashboard_layouts') {
         assertTrue($record['layout_json'] === $expected, 'New accounts must start with a dashboard layout.');
     } elseif ($table === 'ai_budgets') {
-        assertTrue((string) $record['budget_cents'] === $expected, 'Free accounts must initialize a $3.00 AI budget.');
+        assertTrue(
+            (int) $record['budget_tokens'] === 3000 && (int) $record['purchased_tokens'] === 0,
+            'Free accounts must initialize with 3,000 monthly AI tokens and no purchased credits.'
+        );
     } else {
         assertTrue((string) $record['quota_bytes'] === $expected, 'Free accounts must initialize 1 GB of storage.');
+        assertTrue(
+            (int) $record['used_bytes'] === StorageProvisioner::SYSTEM_FILES_BYTES,
+            'New accounts must reserve 0.15 GB for System Files.'
+        );
     }
 }
 
@@ -250,8 +275,19 @@ $appZoneHtml = (string) ob_get_clean();
 assertTrue(
     str_contains($appZoneHtml, 'Top Items') && str_contains($appZoneHtml, 'Most Viewed')
         && str_contains($appZoneHtml, 'Most purchased') && str_contains($appZoneHtml, 'Fixture app')
-        && str_contains($appZoneHtml, 'Garwin Developer'),
-    'The AppZone catalog page must render its ranking sections, listings, and the Developer App.'
+        && str_contains($appZoneHtml, 'Garwin Developer') && str_contains($appZoneHtml, 'Research Desk')
+        && !str_contains($appZoneHtml, 'Focus Timer') && !str_contains($appZoneHtml, 'Night Pulse'),
+    'AppZone must show demo apps while keeping dashboard widgets and themes out of the store.'
+);
+$appZonePriceFilter = App\Http\Controllers\AppZoneController::class;
+$_GET = ['q' => 'Research', 'price' => 'paid'];
+ob_start();
+(new $appZonePriceFilter())->index();
+$filteredAppZoneHtml = (string) ob_get_clean();
+assertTrue(
+    str_contains($filteredAppZoneHtml, 'Research Desk') && !str_contains($filteredAppZoneHtml, 'Garwin Developer')
+        && str_contains($filteredAppZoneHtml, 'name="q"') && str_contains($filteredAppZoneHtml, 'value="paid"'),
+    'AppZone keyword and free/paid filters must constrain the app catalog.'
 );
 $developerAppId = (int) $pdo->query("SELECT id FROM appzone_items WHERE launch_url = '/developer'")->fetchColumn();
 $installStatement->execute(['app_id' => $developerAppId, 'user_id' => $user['id'], 'installed_at' => gmdate('Y-m-d H:i:s')]);
@@ -275,21 +311,112 @@ assertTrue(
     'New accounts must pin Wordbase, Spreadsheets, Codebase, Storage, and AppZone by default.'
 );
 assertTrue(!$navigationService->togglePin((int) $user['id'], 'calendar'), 'Calendar is fixed on the top bar and must not be pinnable.');
-assertTrue(!$navigationService->togglePin((int) $user['id'], 'dashboard'), 'The top bar must hold at most 5 pinned apps.');
+assertTrue(!$navigationService->togglePin((int) $user['id'], 'team'), 'The top bar must hold at most 5 pinned apps.');
 assertTrue($navigationService->togglePin((int) $user['id'], 'codebase'), 'Pinned apps must be removable.');
-assertTrue($navigationService->togglePin((int) $user['id'], 'dashboard'), 'Workspace items must be pinnable once there is room.');
+assertTrue($navigationService->togglePin((int) $user['id'], 'team'), 'Workspace items must be pinnable once there is room.');
 assertTrue(
-    $navigationService->pinnedKeys((int) $user['id']) === ['wordbase', 'spreadsheets', 'storage', 'appzone', 'dashboard'],
+    $navigationService->pinnedKeys((int) $user['id']) === ['wordbase', 'spreadsheets', 'storage', 'appzone', 'team'],
     'Pin changes must persist in the user preferences.'
 );
 assertTrue(!$navigationService->togglePin((int) $user['id'], 'not-an-app'), 'Unknown items must not be pinnable.');
+
+$teamService = new TeamService($pdo);
+$teamTestUser = static function (string $email, string $firstName, string $lastName) use ($pdo): array {
+    $now = gmdate('Y-m-d H:i:s');
+    $insert = $pdo->prepare(
+        'INSERT INTO users (user_id, email, password_hash, first_name, last_name, terms_accepted_at, created_at, updated_at)
+         VALUES (:user_id, :email, :password_hash, :first_name, :last_name, :terms_accepted_at, :created_at, :updated_at)'
+    );
+    $insert->execute([
+        'user_id' => (new UserIdGenerator($pdo))->generate(),
+        'email' => $email,
+        'password_hash' => password_hash('team-test-password', PASSWORD_DEFAULT),
+        'first_name' => $firstName,
+        'last_name' => $lastName,
+        'terms_accepted_at' => $now,
+        'created_at' => $now,
+        'updated_at' => $now,
+    ]);
+    $id = (int) $pdo->lastInsertId();
+    $pdo->prepare(
+        'INSERT INTO memberships (user_id, plan_key, status, created_at, updated_at)
+         VALUES (:user_id, :plan_key, :status, :created_at, :updated_at)'
+    )->execute(['user_id' => $id, 'plan_key' => 'free', 'status' => 'active', 'created_at' => $now, 'updated_at' => $now]);
+
+    return ['id' => $id, 'email' => $email];
+};
+$teamInvitee = $teamTestUser('team.member@example.com', 'Team', 'Member');
+$teamOutsider = $teamTestUser('other.team@example.com', 'Other', 'Team');
+assertTrue(
+    $teamService->navigationSummary((int) $user['id']) === ['memberCount' => 0, 'seatLimit' => 1],
+    'Free teams must show one available member seat.'
+);
+$teamService->createTeam((int) $user['id']);
+$teamService->invite((int) $user['id'], $teamInvitee['email']);
+$teamInvitationId = (int) $pdo->query(
+    "SELECT id FROM team_invitations WHERE email = 'team.member@example.com'"
+)->fetchColumn();
+$incomingInvitations = $teamService->summaryForUser((int) $teamInvitee['id'])['incomingInvitations'];
+assertTrue(count($incomingInvitations) === 1, 'Invitations must be visible only to the account matching the invited email.');
+$wrongInviteeRejected = false;
+try {
+    $teamService->acceptInvitation((int) $teamOutsider['id'], $teamInvitationId);
+} catch (InvalidArgumentException) {
+    $wrongInviteeRejected = true;
+}
+assertTrue($wrongInviteeRejected, 'An invitation must not be accepted by a different account.');
+$teamService->acceptInvitation((int) $teamInvitee['id'], $teamInvitationId);
+assertTrue(
+    $teamService->sameTeam((int) $user['id'], (int) $teamInvitee['id'])
+        && !$teamService->sameTeam((int) $user['id'], (int) $teamOutsider['id']),
+    'Accepted members must share a team while unrelated accounts remain isolated.'
+);
+$teamSummary = $teamService->summaryForUser((int) $user['id']);
+assertTrue($teamSummary['memberCount'] === 1 && $teamSummary['seatLimit'] === 1, 'Team counts must reflect joined members and the host plan limit.');
+$nonHostInviteRejected = false;
+try {
+    $teamService->invite((int) $teamInvitee['id'], 'new.member@example.com');
+} catch (InvalidArgumentException) {
+    $nonHostInviteRejected = true;
+}
+assertTrue($nonHostInviteRejected, 'Only Team Hosts may invite members.');
+$fullTeamInviteRejected = false;
+try {
+    $teamService->invite((int) $user['id'], 'another.member@example.com');
+} catch (InvalidArgumentException) {
+    $fullTeamInviteRejected = true;
+}
+assertTrue($fullTeamInviteRejected, 'Hosts must not invite members beyond the available seats.');
+$teamService->createTeam((int) $teamOutsider['id']);
+$_GET = [];
+ob_start();
+(new App\Http\Controllers\TeamController())->index();
+$teamHtml = (string) ob_get_clean();
+assertTrue(
+    str_contains($teamHtml, 'Team members') && str_contains($teamHtml, 'Team Host')
+        && str_contains($teamHtml, 'team.member@example.com') && str_contains($teamHtml, 'user-avatar'),
+    'The Team page must list members with distinct avatar icons and identify the host.'
+);
+ob_start();
+(new App\Http\Controllers\MessengerController())->compose();
+$composeHtml = (string) ob_get_clean();
+assertTrue(
+    str_contains($composeHtml, 'Team members') && str_contains($composeHtml, 'Team Member')
+        && str_contains($composeHtml, 'team.member@example.com') && str_contains($composeHtml, 'icon-tile-xs'),
+    'Message composition must show icon-marked contacts from the current team.'
+);
+$pdo->prepare('DELETE FROM users WHERE id IN (:invitee_id, :outsider_id)')->execute([
+    'invitee_id' => $teamInvitee['id'],
+    'outsider_id' => $teamOutsider['id'],
+]);
+
 $pdo->prepare(
     'INSERT INTO messages (sender_user_id, recipient_user_id, subject, body, is_priority, read_at, created_at)
      VALUES (:sender, :recipient, :subject, :body, :priority, :read_at, :created_at)'
 )->execute(['sender' => $user['id'], 'recipient' => $user['id'], 'subject' => 'Hello', 'body' => 'Fixture', 'priority' => 1, 'read_at' => null, 'created_at' => gmdate('Y-m-d H:i:s')]);
 $navigationData = $navigationService->forUser($user);
 assertTrue(
-    $navigationData['messageCounts'] === ['new' => 1, 'read' => 0, 'priority' => 1],
+    $navigationData['messageCounts'] === ['new' => 1, 'read' => 0, 'priority' => 1, 'sent' => 1, 'trash' => 0],
     'Messenger counts must reflect unread, read, and priority messages.'
 );
 assertTrue(
@@ -309,6 +436,39 @@ assertTrue(
         && str_contains($dashboardHtml, 'Notifications') && str_contains($dashboardHtml, 'Support'),
     'The dashboard must render its core widgets.'
 );
+preg_match('/<nav class="sidebar-nav">(.*?)<\/nav>/s', $dashboardHtml, $sidebarMatch);
+$sidebarHtml = $sidebarMatch[1] ?? '';
+$sidebarItems = array_map(
+    static fn (string $label): bool => str_contains($sidebarHtml, 'title="' . $label . '"'),
+    ['Assistant', 'Messenger', 'Calander', 'Apps', 'Storage', 'Help', 'Settings']
+);
+assertTrue(
+    $sidebarHtml !== ''
+        && !in_array(false, $sidebarItems, true)
+        && substr_count($sidebarHtml, 'class="nav-link') === 7
+        && !str_contains($sidebarHtml, 'data-nav-group')
+        && !str_contains($sidebarHtml, 'data-nav-tree')
+        && str_contains($dashboardHtml, 'sidebar-create'),
+    'The workspace menu must show only the seven fixed, non-expandable destinations beneath New.'
+);
+assertTrue(
+    str_contains($dashboardHtml, '<aside class="module-pane"')
+        && str_contains($dashboardHtml, '<h2>Assistant</h2>')
+        && str_contains($dashboardHtml, 'data-module-pane-toggle')
+        && str_contains($dashboardHtml, 'data-main-pane-toggle')
+        && str_contains($dashboardHtml, 'data-pane-key="module"'),
+    'The workspace must render a titled module pane with minimize and resize controls for all three windows.'
+);
+$_GET = ['view' => 'sent'];
+ob_start();
+(new App\Http\Controllers\MessengerController())->index();
+$sentMailboxHtml = (string) ob_get_clean();
+assertTrue(
+    str_contains($sentMailboxHtml, 'Sent messages') && str_contains($sentMailboxHtml, 'Trash')
+        && str_contains($sentMailboxHtml, 'Empty trash') === false,
+    'Messenger must render the Sent mailbox and its Trash folder without showing Empty trash when Trash is not open.'
+);
+$_GET = [];
 $calendarStart = gmdate('Y-m-d') . ' 10:00:00';
 $calendarEnd = gmdate('Y-m-d') . ' 11:00:00';
 $calendarInsert = $pdo->prepare(
@@ -326,12 +486,21 @@ $calendarInsert->execute([
     'updated_at' => gmdate('Y-m-d H:i:s'),
 ]);
 $_GET = ['month' => gmdate('Y-m')];
+$originalRequestUri = $_SERVER['REQUEST_URI'] ?? null;
+$_SERVER['REQUEST_URI'] = '/calendar?month=' . gmdate('Y-m');
 ob_start();
 (new App\Http\Controllers\CalendarController())->index();
 $calendarHtml = (string) ob_get_clean();
+if ($originalRequestUri === null) {
+    unset($_SERVER['REQUEST_URI']);
+} else {
+    $_SERVER['REQUEST_URI'] = $originalRequestUri;
+}
 assertTrue(
     str_contains($calendarHtml, 'Calendar') && str_contains($calendarHtml, 'Workspace planning')
-        && str_contains($calendarHtml, 'Create an event') && str_contains($calendarHtml, 'Starts (UTC)'),
+        && str_contains($calendarHtml, 'has-module-pane') && !str_contains($calendarHtml, 'module-pane-right')
+        && str_contains($calendarHtml, 'data-pane-side="left"') && str_contains($calendarHtml, 'Create an event')
+        && str_contains($calendarHtml, 'Starts (UTC)'),
     'The calendar must render the selected month, its events, and the event form.'
 );
 $savedWidgets = [
@@ -481,7 +650,7 @@ assertTrue(!$appsNavigation->toggleActive((int) $user['id'], 'not-an-app'), 'Unk
 $generator = new UserIdGenerator($pdo);
 $existingId = $user['user_id'];
 $newId = $generator->generate();
-assertTrue($newId !== $existingId && (bool) preg_match('/\A[A-Za-z0-9]{9}\z/', $newId), 'Public ID generation must check for collisions.');
+assertTrue($newId !== $existingId && hasBalancedUserIdCharacters($newId), 'Public ID generation must check for collisions and preserve its balanced character mix.');
 
 $testKey = 'base64:' . base64_encode(random_bytes(32));
 putenv('APP_KEY=' . $testKey);
@@ -517,10 +686,25 @@ $plans = new MembershipPlanService($pdo);
 $proPlan = $plans->get('pro');
 assertTrue(
     $proPlan['price_cents'] === 4999 && $proPlan['storage_quota_bytes'] === 26843545600
-        && $proPlan['ai_budget_cents'] === 800 && $proPlan['team_seats'] === 3,
+        && $proPlan['ai_budget_tokens'] === 8000 && $proPlan['team_seats'] === 3,
     'Billing must initialize the documented Pro price and entitlements.'
 );
-$plans->update('pro', 5999, 30, 900, 5, true);
+$plans->update('pro', 5999, 30, 9000, 5, true);
+$aiPackages = App\Services\AiTokenPackageService::all();
+assertTrue(
+    array_column($aiPackages, 'tokens', 'package_key') === [
+        'tokens_10000' => 10000,
+        'tokens_20000' => 20000,
+        'tokens_50000' => 50000,
+        'tokens_100000' => 100000,
+    ] && array_column($aiPackages, 'price_cents', 'package_key') === [
+        'tokens_10000' => 1999,
+        'tokens_20000' => 3999,
+        'tokens_50000' => 3999,
+        'tokens_100000' => 6999,
+    ],
+    'AI token packages must use the exact requested token amounts and prices.'
+);
 $billingRequests = [];
 $billingRequester = static function (
     string $method,
@@ -539,6 +723,21 @@ $billingRequester = static function (
         ],
         'checkout/sessions' => (static function () use ($parameters): array {
             if ($parameters['mode'] === 'payment') {
+                if (isset($parameters['metadata']['ai_token_purchase_id'])) {
+                    assertTrue(
+                        $parameters['line_items'][0]['price_data']['unit_amount'] === 3999,
+                        'AI token package checkout must use the exact listed package price.'
+                    );
+
+                    return [
+                        'status' => 200,
+                        'body' => json_encode([
+                            'id' => 'cs_ai_tokens_local_fixture',
+                            'url' => 'https://checkout.stripe.com/cs_ai_tokens_local_fixture',
+                            'expires_at' => time() + 3600,
+                        ], JSON_THROW_ON_ERROR),
+                    ];
+                }
                 assertTrue(
                     $parameters['line_items'][0]['price_data']['unit_amount'] === 2500,
                     'AppZone checkout must use the current published item price.'
@@ -579,6 +778,26 @@ assertTrue(
 assertTrue(
     $billing->createPortalSession($user['id']) === 'https://billing.stripe.com/p/session_local_fixture',
     'Customers must be able to manage their Stripe subscription through the hosted portal.'
+);
+assertTrue(
+    $billing->createAiTokenCheckoutSession($user['id'], $user['email'], 'tokens_50000')
+        === 'https://checkout.stripe.com/cs_ai_tokens_local_fixture',
+    'Purchasing an AI token package must create a Stripe-hosted one-time checkout session.'
+);
+$aiCheckoutRequestCount = count($billingRequests);
+assertTrue(
+    $billing->createAiTokenCheckoutSession($user['id'], $user['email'], 'tokens_50000')
+        === 'https://checkout.stripe.com/cs_ai_tokens_local_fixture'
+        && count($billingRequests) === $aiCheckoutRequestCount,
+    'Repeated AI token checkout requests must reuse the active Stripe session.'
+);
+$pendingAiPurchase = $pdo->query(
+    "SELECT purchase_id, status FROM ai_token_purchases WHERE user_id = " . (int) $user['id']
+)->fetch();
+assertTrue(
+    $pendingAiPurchase !== false && $pendingAiPurchase['status'] === 'pending'
+        && (int) $pdo->query('SELECT purchased_tokens FROM ai_budgets WHERE user_id = ' . (int) $user['id'])->fetchColumn() === 0,
+    'Starting a token purchase must not grant credits before Stripe confirms payment.'
 );
 $pdo->prepare(
     'INSERT INTO appzone_items (name, description, launch_url, price_cents, is_published, created_at, updated_at)
@@ -678,6 +897,71 @@ assertTrue(
     ),
     'AppZone purchase webhook delivery must be idempotent.'
 );
+$aiTokenEvent = [
+    'id' => 'evt_ai_token_purchase_fixture',
+    'type' => 'checkout.session.completed',
+    'created' => time(),
+    'data' => ['object' => [
+        'id' => 'cs_ai_tokens_local_fixture',
+        'mode' => 'payment',
+        'payment_status' => 'paid',
+        'amount_total' => 3999,
+        'currency' => 'usd',
+        'client_reference_id' => (string) $user['id'],
+        'metadata' => ['ai_token_purchase_id' => $pendingAiPurchase['purchase_id']],
+    ]],
+];
+$aiTokenPayload = json_encode($aiTokenEvent, JSON_THROW_ON_ERROR);
+$aiTokenSignature = hash_hmac(
+    'sha256',
+    $appZoneSignatureTimestamp . '.' . $aiTokenPayload,
+    $stripeCredentials['webhook_secret']
+);
+assertTrue(
+    $billing->processWebhook(
+        $aiTokenPayload,
+        't=' . $appZoneSignatureTimestamp . ',v1=' . $aiTokenSignature
+    ) && (int) $pdo->query('SELECT purchased_tokens FROM ai_budgets WHERE user_id = ' . (int) $user['id'])->fetchColumn() === 50000,
+    'A verified, paid AI token checkout must credit the purchased token balance.'
+);
+$duplicateAiTokenEvent = $aiTokenEvent;
+$duplicateAiTokenEvent['id'] = 'evt_ai_token_purchase_duplicate_fixture';
+$duplicateAiTokenPayload = json_encode($duplicateAiTokenEvent, JSON_THROW_ON_ERROR);
+$duplicateAiTokenSignature = hash_hmac(
+    'sha256',
+    $appZoneSignatureTimestamp . '.' . $duplicateAiTokenPayload,
+    $stripeCredentials['webhook_secret']
+);
+assertTrue(
+    $billing->processWebhook(
+        $duplicateAiTokenPayload,
+        't=' . $appZoneSignatureTimestamp . ',v1=' . $duplicateAiTokenSignature
+    ) && (int) $pdo->query('SELECT purchased_tokens FROM ai_budgets WHERE user_id = ' . (int) $user['id'])->fetchColumn() === 50000,
+    'Repeated paid AI token fulfillment must not credit the same purchase twice.'
+);
+$tokenBudget = new App\Services\AiBudgetService($pdo);
+$firstReservation = $tokenBudget->reserve($user['id'], 1000);
+assertTrue(is_string($firstReservation), 'An account with available AI tokens must be able to reserve them.');
+$tokenBudget->settle($user['id'], $firstReservation, 350);
+assertTrue(
+    $tokenBudget->status($user['id'])['spent_tokens'] === 350,
+    'AI usage settlement must charge actual provider tokens and release unused reservation.'
+);
+$crossBalanceReservation = $tokenBudget->reserve($user['id'], 4000);
+assertTrue(is_string($crossBalanceReservation), 'A token reservation may draw on both monthly and purchased credits.');
+$tokenBudget->settle($user['id'], $crossBalanceReservation, 3000);
+assertTrue(
+    $tokenBudget->status($user['id'])['spent_tokens'] === 3000
+        && $tokenBudget->status($user['id'])['purchased_tokens'] === 49650,
+    'Usage beyond the monthly allowance must debit purchased tokens without expiring their balance.'
+);
+$releaseReservation = $tokenBudget->reserve($user['id'], 1100);
+assertTrue(is_string($releaseReservation), 'Available purchased credits must support a reservation.');
+$tokenBudget->release($user['id'], $releaseReservation);
+assertTrue(
+    $tokenBudget->status($user['id'])['purchased_tokens'] === 49650,
+    'Failed AI requests must release their reserved monthly and purchased tokens.'
+);
 $plans->update('pro', 4999, 25, 800, 3, true);
 $subscriptionEvent = [
     'id' => 'evt_subscription_active_fixture',
@@ -702,7 +986,7 @@ assertTrue(
 assertTrue(
     $billing->membership($user['id'])['plan_key'] === 'pro'
         && (int) $pdo->query('SELECT quota_bytes FROM storage_accounts WHERE user_id = ' . (int) $user['id'])->fetchColumn() === 26843545600
-        && (int) $pdo->query('SELECT budget_cents FROM ai_budgets WHERE user_id = ' . (int) $user['id'])->fetchColumn() === 800,
+        && (int) $pdo->query('SELECT budget_tokens FROM ai_budgets WHERE user_id = ' . (int) $user['id'])->fetchColumn() === 8000,
     'A verified active subscription must grant Pro plan entitlements.'
 );
 $pendingCancellationEvent = $subscriptionEvent;
@@ -774,6 +1058,45 @@ assertTrue(
     $assistantService->reply([], 'Hello, GarwinAI.') === 'Hello!',
     'The assistant must return the provider response text.'
 );
+$purchasedBeforeAssistant = $tokenBudget->status($user['id'])['purchased_tokens'];
+$meteredAssistant = new App\Services\OpenAiChatService(
+    $integrationConfigs,
+    static fn (string $apiKey, array $payload): array => [
+        'status' => 200,
+        'body' => json_encode([
+            'choices' => [['message' => ['content' => 'Metered reply']]],
+            'usage' => ['prompt_tokens' => 10, 'completion_tokens' => 5],
+        ], JSON_THROW_ON_ERROR),
+    ],
+    budgetService: $tokenBudget,
+    userId: $user['id']
+);
+assertTrue(
+    $meteredAssistant->reply([], 'Meter this response.') === 'Metered reply'
+        && $tokenBudget->status($user['id'])['purchased_tokens'] === $purchasedBeforeAssistant - 15,
+    'The assistant must charge actual prompt and completion tokens returned by the provider.'
+);
+$missingUsageAssistant = new App\Services\OpenAiChatService(
+    $integrationConfigs,
+    static fn (string $apiKey, array $payload): array => [
+        'status' => 200,
+        'body' => json_encode(['choices' => [['message' => ['content' => 'Unmetered reply']]]], JSON_THROW_ON_ERROR),
+    ],
+    budgetService: $tokenBudget,
+    userId: $user['id']
+);
+$purchasedBeforeMissingUsage = $tokenBudget->status($user['id'])['purchased_tokens'];
+$missingUsageRejected = false;
+try {
+    $missingUsageAssistant->reply([], 'Missing usage.');
+} catch (RuntimeException $exception) {
+    $missingUsageRejected = str_contains($exception->getMessage(), 'token usage');
+}
+assertTrue(
+    $missingUsageRejected
+        && $tokenBudget->status($user['id'])['purchased_tokens'] === $purchasedBeforeMissingUsage,
+    'Missing provider usage data must be reported and reserved tokens released.'
+);
 $rateLimitedAssistant = new App\Services\OpenAiChatService(
     $integrationConfigs,
     static fn (string $apiKey, array $payload): array => ['status' => 429, 'body' => '{}']
@@ -814,10 +1137,13 @@ ob_start();
 (new App\Http\Controllers\AssistantController())->index();
 $assistantHtml = (string) ob_get_clean();
 assertTrue(
-    str_contains($assistantHtml, 'AI Assistant') && str_contains($assistantHtml, 'A saved conversation')
+    str_contains($assistantHtml, 'Assistant') && str_contains($assistantHtml, 'A saved conversation')
         && str_contains($assistantHtml, 'This reply belongs to your account.')
-        && str_contains($assistantHtml, 'New conversation'),
-    'The assistant page must render saved private conversations and a new conversation action.'
+        && str_contains($assistantHtml, 'New chat') && str_contains($assistantHtml, 'Project folders')
+        && str_contains($assistantHtml, 'Recent queries')
+        && str_contains($assistantHtml, 'class="module-pane-assistant"')
+        && !str_contains($assistantHtml, 'class="assistant-history"'),
+    'The assistant page must render saved private conversations in the module pane and keep the main chat unobstructed.'
 );
 
 $launch = new PlatformLaunchService($pdo, $integrationConfigs, $cipher, $storage);

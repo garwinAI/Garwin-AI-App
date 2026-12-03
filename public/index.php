@@ -2,6 +2,36 @@
 
 declare(strict_types=1);
 
+$requestPath = parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+$assetPath = is_string($requestPath) ? urldecode($requestPath) : '/';
+$publicRoot = __DIR__;
+$candidate = realpath($publicRoot . $assetPath);
+
+if (
+    str_starts_with($assetPath, '/assets/')
+    && is_string($candidate)
+    && str_starts_with($candidate, $publicRoot . DIRECTORY_SEPARATOR)
+    && is_file($candidate)
+) {
+    $extension = strtolower(pathinfo($candidate, PATHINFO_EXTENSION));
+    $contentTypes = [
+        'css' => 'text/css',
+        'js' => 'application/javascript',
+        'svg' => 'image/svg+xml',
+        'png' => 'image/png',
+        'jpg' => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'gif' => 'image/gif',
+        'webp' => 'image/webp',
+        'woff' => 'font/woff',
+        'woff2' => 'font/woff2',
+    ];
+    header('Content-Type: ' . ($contentTypes[$extension] ?? 'application/octet-stream'));
+    header('Cache-Control: public, max-age=3600');
+    readfile($candidate);
+    exit;
+}
+
 require dirname(__DIR__) . '/bootstrap.php';
 
 $secureCookie = App\Support\Env::bool('SESSION_SECURE_COOKIE')
@@ -50,6 +80,7 @@ $home = new App\Http\Controllers\HomeController();
 $admin = new App\Http\Controllers\AdminController();
 $billing = new App\Http\Controllers\BillingController();
 $messenger = new App\Http\Controllers\MessengerController();
+$team = new App\Http\Controllers\TeamController();
 $navigation = new App\Http\Controllers\NavigationController();
 $router = new App\Http\Router();
 $router->get('/', [$home, 'index']);
@@ -60,6 +91,7 @@ $router->post('/login', [$auth, 'login']);
 $router->post('/logout', [$auth, 'logout']);
 $router->get('/billing', [$billing, 'index']);
 $router->post('/billing/checkout', [$billing, 'checkout']);
+$router->post('/billing/ai-tokens/checkout', [$billing, 'purchaseAiTokens']);
 $router->post('/billing/portal', [$billing, 'portal']);
 $router->post('/webhooks/stripe', [$billing, 'webhook']);
 $router->get('/dashboard', [$dashboard, 'index']);
@@ -85,6 +117,14 @@ $router->get('/messenger', [$messenger, 'index']);
 $router->get('/messenger/message', [$messenger, 'show']);
 $router->get('/messenger/compose', [$messenger, 'compose']);
 $router->post('/messenger/send', [$messenger, 'send']);
+$router->post('/messenger/trash', [$messenger, 'trash']);
+$router->post('/messenger/empty-trash', [$messenger, 'emptyTrash']);
+$router->get('/team', [$team, 'index']);
+$router->post('/team/create', [$team, 'create']);
+$router->post('/team/invite', [$team, 'invite']);
+$router->post('/team/accept', [$team, 'accept']);
+$router->post('/team/invitations/decline', [$team, 'declineInvitation']);
+$router->post('/team/invitations/cancel', [$team, 'cancelInvitation']);
 $pages = new App\Http\Controllers\PagesController();
 $apps = new App\Http\Controllers\AppsController();
 $router->get('/pages/view', [$pages, 'show']);
@@ -111,6 +151,7 @@ $router->get('/appzone/open', [$appZone, 'open']);
 $router->post('/appzone/rate', [$appZone, 'rate']);
 $router->post('/appzone/install', [$appZone, 'install']);
 $router->post('/appzone/purchase', [$appZone, 'purchase']);
+$router->get('/apps', [$apps, 'index']);
 $router->get('/admin/appzone', [$appZone, 'admin']);
 $router->post('/admin/appzone/create', [$appZone, 'create']);
 $router->post('/admin/appzone/publish', [$appZone, 'togglePublished']);

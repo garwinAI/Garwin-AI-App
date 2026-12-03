@@ -67,13 +67,22 @@ final class DashboardController
         $unreadMessages = [];
         $unreadCount = 0;
         try {
-            $countStatement = app_db()->prepare('SELECT COUNT(*) FROM messages WHERE recipient_user_id = :user_id AND read_at IS NULL');
+            $countStatement = app_db()->prepare(
+                'SELECT COUNT(*) FROM messages m
+                 JOIN team_members sender_team ON sender_team.user_id = m.sender_user_id
+                 JOIN team_members recipient_team ON recipient_team.user_id = m.recipient_user_id
+                 WHERE m.recipient_user_id = :user_id AND m.read_at IS NULL
+                   AND sender_team.team_id = recipient_team.team_id'
+            );
             $countStatement->execute(['user_id' => $user['id']]);
             $unreadCount = (int) $countStatement->fetchColumn();
             $messageStatement = app_db()->prepare(
-                'SELECT m.id, m.subject, m.is_priority, s.first_name, s.last_name
+                'SELECT m.id, m.subject, m.is_priority, s.id AS sender_id, s.first_name, s.last_name
                  FROM messages m JOIN users s ON s.id = m.sender_user_id
+                 JOIN team_members sender_team ON sender_team.user_id = m.sender_user_id
+                 JOIN team_members recipient_team ON recipient_team.user_id = m.recipient_user_id
                  WHERE m.recipient_user_id = :user_id AND m.read_at IS NULL
+                   AND sender_team.team_id = recipient_team.team_id
                  ORDER BY m.created_at DESC, m.id DESC LIMIT 3'
             );
             $messageStatement->execute(['user_id' => $user['id']]);

@@ -19,7 +19,7 @@ final class AuthController
     {
         $user = current_user();
         if ($user !== null) {
-            redirect($user['is_admin'] ? '/admin' : '/dashboard');
+            redirect($user['is_admin'] ? '/admin' : '/assistant');
         }
 
         render('auth/register', ['title' => 'Create your account']);
@@ -111,14 +111,14 @@ final class AuthController
         session_regenerate_id(true);
         $_SESSION['user_id'] = $user['id'];
         unset($_SESSION['_csrf_token']);
-        redirect('/dashboard');
+        redirect('/assistant');
     }
 
     public function showLogin(): void
     {
         $user = current_user();
         if ($user !== null) {
-            redirect($user['is_admin'] ? '/admin' : '/dashboard');
+            redirect($user['is_admin'] ? '/admin' : '/assistant');
         }
 
         render('auth/login', ['title' => 'Sign in']);
@@ -166,7 +166,7 @@ final class AuthController
         $_SESSION['user_id'] = $user['id'];
         unset($_SESSION['_launch_checklist_dismissed']);
         unset($_SESSION['_csrf_token']);
-        redirect($user['is_admin'] ? '/admin' : '/dashboard');
+        redirect($user['is_admin'] ? '/admin' : '/assistant');
     }
 
     public function logout(): void

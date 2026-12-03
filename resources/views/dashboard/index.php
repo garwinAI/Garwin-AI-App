@@ -68,25 +68,7 @@ $weatherLocation = trim((string) ($preferences['weather_location'] ?? ''));
             </div>
             <div class="dashboard-actions">
                 <span class="plan-pill"><span class="status-dot"></span> <?= e($account['plan_name']) ?> plan</span>
-                <details class="create-menu">
-                    <summary class="create-menu-trigger" aria-label="Create new" title="Create new">
-                        <span aria-hidden="true">+</span>
-                    </summary>
-                    <div class="create-menu-panel">
-                        <p>Create new</p>
-                        <ul>
-                            <li>AI Agent</li>
-                            <li><a href="/messenger/compose">Message</a></li>
-                            <li>Chat</li>
-                            <li>App</li>
-                            <li>Project</li>
-                            <li>File</li>
-                            <li>Folder</li>
-                            <li><a href="/calendar">Calendar</a></li>
-                            <li><a href="/calendar#event-form">Event</a></li>
-                        </ul>
-                    </div>
-                </details>
+                <?php require __DIR__ . '/../partials/create-menu.php'; ?>
             </div>
         </div>
     </article>
@@ -174,7 +156,9 @@ $weatherLocation = trim((string) ($preferences['weather_location'] ?? ''));
             <ul class="widget-list">
                 <?php foreach ($unreadMessages as $message): ?>
                     <li><a href="/messenger/message?id=<?= e((string) $message['id']) ?>">
-                        <strong><?= e(trim($message['first_name'] . ' ' . $message['last_name'])) ?></strong>
+                        <?php $senderName = trim($message['first_name'] . ' ' . $message['last_name']); ?>
+                        <?= user_avatar((int) $message['sender_id'], $senderName, 'sm') ?>
+                        <strong><?= e($senderName) ?></strong>
                         <span><?php if ((int) $message['is_priority'] === 1): ?><em class="messenger-priority">Priority</em><?php endif; ?><?= e($message['subject']) ?></span>
                     </a></li>
                 <?php endforeach; ?>

@@ -9,7 +9,7 @@ final class HomeController
     public function index(): void
     {
         if (current_user() !== null) {
-            redirect('/dashboard');
+            redirect('/assistant');
         }
 
         render('home', ['title' => 'AI workspace, built for you']);

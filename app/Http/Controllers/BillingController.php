@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Services\AiBudgetService;
+use App\Services\AiTokenPackageService;
 use App\Services\IntegrationConfigService;
 use App\Services\MembershipPlanService;
 use App\Services\StripeBillingService;
@@ -20,12 +22,15 @@ final class BillingController
         $billing = $this->billingService($pdo);
         $membership = $billing->membership((int) $user['id']);
         $plans = (new MembershipPlanService($pdo))->all();
+        $tokenStatus = (new AiBudgetService($pdo))->status((int) $user['id']);
 
         render('billing/index', [
             'title' => 'Billing & membership',
             'user' => $user,
             'membership' => $membership,
             'plans' => $plans,
+            'tokenStatus' => $tokenStatus,
+            'tokenPackages' => AiTokenPackageService::all(),
             'checkoutState' => is_string($_GET['checkout'] ?? null) ? $_GET['checkout'] : '',
             'flashMessage' => take_flash_message(),
         ]);
@@ -64,6 +69,32 @@ final class BillingController
         } catch (RuntimeException $exception) {
             set_flash_message('error', $exception->getMessage());
             redirect('/billing');
+        }
+    }
+
+    public function purchaseAiTokens(): void
+    {
+        $user = $this->requireWorkspaceUser();
+        if (!$this->validateCsrf()) {
+            return;
+        }
+
+        $packageKey = $_POST['package_key'] ?? null;
+        if (!is_string($packageKey)) {
+            set_flash_message('error', 'Choose a valid AI token package.');
+            redirect('/billing#ai-token-packages');
+        }
+
+        try {
+            $url = $this->billingService(app_db())->createAiTokenCheckoutSession(
+                (int) $user['id'],
+                (string) $user['email'],
+                $packageKey
+            );
+            redirect($url);
+        } catch (\InvalidArgumentException|RuntimeException $exception) {
+            set_flash_message('error', $exception->getMessage());
+            redirect('/billing#ai-token-packages');
         }
     }
 

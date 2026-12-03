@@ -57,8 +57,9 @@ final class WordbaseController
         }
 
         render('wordbase/index', [
-            'title' => 'Wordbase',
+            'title' => ($_GET['view'] ?? null) === 'notes' ? 'Notes' : 'Wordbase',
             'user' => $user,
+            'isNotesView' => ($_GET['view'] ?? null) === 'notes',
             'documents' => $allDocuments,
             'document' => $document,
             'flashMessage' => take_flash_message(),

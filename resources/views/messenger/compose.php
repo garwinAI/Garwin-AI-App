@@ -2,7 +2,7 @@
     <div>
         <p class="eyebrow">MESSENGER</p>
         <h1>Compose New Message</h1>
-        <p class="page-subtitle">Send a message to another Garwin AI member by their email address.</p>
+        <p class="page-subtitle">Send a message to a member of your team.</p>
     </div>
 </section>
 
@@ -35,3 +35,21 @@
         </div>
     </form>
 </section>
+
+<?php if ($teamMembers !== []): ?>
+    <section class="settings-card messenger-contacts">
+        <h2>Team members</h2>
+        <div class="team-member-list">
+            <?php foreach ($teamMembers as $member): ?>
+                <?php $memberName = trim($member['first_name'] . ' ' . $member['last_name']); ?>
+                <a class="team-member-row" href="/messenger/compose?to=<?= rawurlencode($member['email']) ?>">
+                    <?= user_avatar((int) $member['id'], $memberName, 'sm') ?>
+                    <span class="team-member-details"><strong><?= e($memberName) ?></strong><span><?= e($member['email']) ?></span></span>
+                    <?= icon_tile('compose', 'xs') ?>
+                </a>
+            <?php endforeach; ?>
+        </div>
+    </section>
+<?php else: ?>
+    <p class="page-subtitle messenger-team-hint">You can only message people on your team. <a href="/team">Manage your team</a>.</p>
+<?php endif; ?>

@@ -81,15 +81,15 @@ final class AdminController
         $planKey = $_POST['plan_key'] ?? '';
         $priceInput = $_POST['monthly_price'] ?? '';
         $storageInput = $_POST['storage_gb'] ?? '';
-        $budgetInput = $_POST['ai_budget'] ?? '';
+        $tokenInput = $_POST['ai_tokens'] ?? '';
         $seatsInput = $_POST['team_seats'] ?? '';
         if (!is_string($planKey) || !is_string($priceInput) || !is_string($storageInput)
-            || !is_string($budgetInput) || !is_string($seatsInput)
+            || !is_string($tokenInput) || !is_string($seatsInput)
             || !preg_match('/\A\d{1,6}(?:\.\d{1,2})?\z/', $priceInput)
             || !preg_match('/\A\d{1,6}\z/', $storageInput)
-            || !preg_match('/\A\d{1,6}(?:\.\d{1,2})?\z/', $budgetInput)
+            || !preg_match('/\A\d{1,9}\z/', $tokenInput)
             || !preg_match('/\A\d{1,5}\z/', $seatsInput)) {
-            set_flash_message('error', 'Enter valid plan prices, storage, AI budget, and seat limits.');
+            set_flash_message('error', 'Enter valid plan prices, storage, AI token allowances, and seat limits.');
             redirect('/admin/settings?tab=plans');
         }
 
@@ -98,7 +98,7 @@ final class AdminController
                 $planKey,
                 (int) round((float) $priceInput * 100),
                 (int) $storageInput,
-                (int) round((float) $budgetInput * 100),
+                (int) $tokenInput,
                 (int) $seatsInput,
                 $planKey === 'free' || isset($_POST['enabled'])
             );

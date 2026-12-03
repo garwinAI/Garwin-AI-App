@@ -12,6 +12,22 @@ use PDOException;
 /** The Apps menu (turn apps on or off, open their settings) and workspace search. */
 final class AppsController
 {
+    public function index(): void
+    {
+        $user = $this->requireUser();
+        $apps = (new NavigationService(app_db()))->myApps((int) $user['id']);
+        $apps[] = [
+            'key' => 'notes',
+            'label' => 'Notes',
+            'icon' => 'note',
+            'href' => '/wordbase?view=notes',
+            'description' => 'Keep quick notes in Wordbase.',
+            'active' => true,
+        ];
+
+        render('apps/index', ['title' => 'Apps', 'user' => $user, 'apps' => $apps]);
+    }
+
     public function toggle(): void
     {
         $user = $this->requireUser();
@@ -136,7 +152,12 @@ final class AppsController
                 static fn (array $row): array => ['title' => $row['title'], 'detail' => date('M j, Y g:i a', strtotime((string) $row['starts_at'])), 'href' => '/calendar', 'icon' => 'calendar']
             );
             $results['Messages'] = $this->rows(
-                "SELECT id, subject FROM messages WHERE recipient_user_id = :user_id AND (subject LIKE :q ESCAPE '\\' OR body LIKE :q2 ESCAPE '\\') ORDER BY created_at DESC LIMIT 20",
+                "SELECT m.id, m.subject FROM messages m
+                 JOIN team_members sender_team ON sender_team.user_id = m.sender_user_id
+                 JOIN team_members recipient_team ON recipient_team.user_id = m.recipient_user_id
+                 WHERE m.recipient_user_id = :user_id AND sender_team.team_id = recipient_team.team_id
+                   AND (m.subject LIKE :q ESCAPE '\\' OR m.body LIKE :q2 ESCAPE '\\')
+                 ORDER BY m.created_at DESC LIMIT 20",
                 $userId,
                 $like,
                 static fn (array $row): array => ['title' => $row['subject'], 'detail' => 'Message', 'href' => '/messenger/message?id=' . $row['id'], 'icon' => 'messenger']

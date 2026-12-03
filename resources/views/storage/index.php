@@ -1,13 +1,26 @@
 <section class="page-heading">
     <div>
         <p class="eyebrow">YOUR WORKSPACE</p>
-        <h1>Storage</h1>
-        <p class="page-subtitle"><?= number_format((int) $account['used_bytes'] / 1073741824, 2) ?> GB of <?= number_format((int) $account['quota_bytes'] / 1073741824, 0) ?> GB used</p>
+        <h1>Storage <span class="storage-drive-label"><?= e($driveLabel) ?></span></h1>
+        <p class="page-subtitle"><?= number_format((int) $account['used_bytes'] / 1073741824, 2) ?> GB of <?= number_format((int) $account['quota_bytes'] / 1073741824, 0) ?> GB used · includes 0.15 GB for System Files</p>
+        <progress class="meter <?= $storagePercent >= 85 ? 'meter-warning' : '' ?>" max="100" value="<?= $storagePercent ?>" aria-label="Storage used"></progress>
     </div>
 </section>
 
 <?php if ($flashMessage !== null): ?>
     <div class="admin-alert <?= e($flashMessage['type']) ?>" role="status"><?= e($flashMessage['message']) ?></div>
+<?php endif; ?>
+
+<?php if ($storagePercent >= 85): ?>
+    <dialog class="storage-warning" open aria-labelledby="storage-warning-title">
+        <div class="storage-warning-icon" aria-hidden="true">!</div>
+        <h2 id="storage-warning-title">You have used <?= $storagePercent ?>% of Storage</h2>
+        <p>Free up space or review your plan to add more storage.</p>
+        <div class="storage-warning-actions">
+            <a class="button button-small" href="/billing">Add more Storage</a>
+            <form method="dialog"><button class="button button-small button-secondary" type="submit">Close</button></form>
+        </div>
+    </dialog>
 <?php endif; ?>
 
 <section class="storage-browser">
@@ -17,6 +30,7 @@
             <a class="storage-folder-link <?= $selectedFolder === $folder ? 'selected' : '' ?>" href="/storage?folder=<?= rawurlencode($folder) ?>"><?= e($folder) ?></a>
         <?php endforeach; ?>
     </nav>
+    <div class="pane-resizer" data-pane-resizer data-pane-key="storage-folders" data-pane-property="--storage-nav-width" data-pane-side="left" data-pane-default="190" data-pane-min="150" data-pane-max="320" data-pane-main-min="360" role="separator" aria-orientation="vertical" aria-label="Resize Storage folders pane" aria-valuemin="150" aria-valuemax="320" aria-valuenow="190" tabindex="0" title="Drag to resize"></div>
     <div class="storage-content">
         <div class="storage-toolbar">
             <div class="storage-breadcrumb">

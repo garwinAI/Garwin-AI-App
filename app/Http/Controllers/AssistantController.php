@@ -62,13 +62,18 @@ final class AssistantController
         try {
             $budgetStatus = (new AiBudgetService($pdo))->status($user['id']);
         } catch (RuntimeException) {
-            // The AI budget row is initialized for all registered accounts.
+            // The AI token balance is initialized for all registered accounts.
         }
+        $folderStatement = $pdo->prepare(
+            'SELECT folder_name FROM storage_folders WHERE user_id = :user_id ORDER BY folder_name'
+        );
+        $folderStatement->execute(['user_id' => $user['id']]);
 
         render('assistant/index', [
-            'title' => 'AI Assistant',
+            'title' => 'Assistant',
             'user' => $user,
             'conversations' => $conversations,
+            'projectFolders' => $folderStatement->fetchAll(PDO::FETCH_COLUMN),
             'conversation' => $conversation,
             'messages' => $messages,
             'searchTerm' => $searchTerm,

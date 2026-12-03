@@ -15,6 +15,10 @@
     <div class="admin-alert success" role="status">Checkout completed or is processing. Your plan updates after Stripe confirms the subscription.</div>
 <?php elseif ($checkoutState === 'cancel'): ?>
     <div class="admin-alert" role="status">Checkout was canceled. Your membership has not changed.</div>
+<?php elseif ($checkoutState === 'ai-success'): ?>
+    <div class="admin-alert success" role="status">Payment completed or is processing. AI tokens are added after Stripe confirms the payment.</div>
+<?php elseif ($checkoutState === 'ai-cancel'): ?>
+    <div class="admin-alert" role="status">Token package checkout was canceled. No tokens were added.</div>
 <?php endif; ?>
 
 <section class="admin-panel">
@@ -43,7 +47,7 @@
         <article class="admin-summary-card billing-plan-card">
             <span class="detail-label"><?= e($plan['display_name']) ?> membership</span>
             <strong><?= $plan['price_cents'] === 0 ? 'Free' : '$' . number_format($plan['price_cents'] / 100, 2) . ' / month' ?></strong>
-            <span><?= e(number_format($plan['storage_quota_bytes'] / 1073741824, 0)) ?> GB storage · $<?= e(number_format($plan['ai_budget_cents'] / 100, 2)) ?> monthly AI budget · <?= e((string) $plan['team_seats']) ?> included team seats</span>
+            <span><?= e(number_format($plan['storage_quota_bytes'] / 1073741824, 0)) ?> GB storage · <?= e(number_format($plan['ai_budget_tokens'])) ?> monthly AI tokens · <?= e((string) $plan['team_seats']) ?> included team seats</span>
             <?php if ($plan['plan_key'] === 'pro' && $membership['plan_key'] !== 'pro' && $plan['enabled']): ?>
                 <form method="post" action="/billing/checkout">
                     <input type="hidden" name="_token" value="<?= e($csrfToken) ?>">
@@ -56,6 +60,36 @@
             <?php endif; ?>
         </article>
     <?php endforeach; ?>
+</section>
+
+<section class="admin-panel" aria-label="AI token balance">
+    <div>
+        <p class="eyebrow">AI TOKENS</p>
+        <h2><?= e(number_format($tokenStatus['available_tokens'])) ?> tokens available</h2>
+        <p><?= e(number_format($tokenStatus['spent_tokens'])) ?> of <?= e(number_format($tokenStatus['budget_tokens'])) ?> monthly tokens used · <?= e(number_format($tokenStatus['purchased_tokens'])) ?> purchased tokens available</p>
+        <p class="field-hint">AI allowance conversion: $1 = 1,000 tokens. Purchased tokens do not expire.</p>
+    </div>
+</section>
+
+<section class="admin-panel" id="ai-token-packages">
+    <div>
+        <p class="eyebrow">ONE-TIME PURCHASE</p>
+        <h2>Buy additional AI tokens</h2>
+        <p>Choose a token package. Your payment is processed securely by Stripe.</p>
+    </div>
+    <div class="admin-summary-grid billing-plans">
+        <?php foreach ($tokenPackages as $package): ?>
+            <article class="admin-summary-card billing-plan-card">
+                <span class="detail-label"><?= e($package['label']) ?></span>
+                <strong>$<?= e(number_format($package['price_cents'] / 100, 2)) ?></strong>
+                <form method="post" action="/billing/ai-tokens/checkout">
+                    <input type="hidden" name="_token" value="<?= e($csrfToken) ?>">
+                    <input type="hidden" name="package_key" value="<?= e($package['package_key']) ?>">
+                    <button class="button" type="submit">Purchase tokens</button>
+                </form>
+            </article>
+        <?php endforeach; ?>
+    </div>
 </section>
 
 <p class="field-hint">Payments are handled by Stripe. Card details are never stored by GarwinAI. Membership access is updated only after a verified Stripe webhook.</p>

@@ -84,6 +84,7 @@ final class StorageController
         $preferences = json_decode((string) $preferencesStatement->fetchColumn(), true);
 
         $teamMembers = $this->teamMembers($pdo, (int) $user['id']);
+        $storagePercent = min(100, (int) round((int) $account['used_bytes'] / max(1, (int) $account['quota_bytes']) * 100));
         render('storage/index', [
             'title' => 'Storage',
             'user' => $user,
@@ -91,6 +92,8 @@ final class StorageController
             'selectedFolder' => $selectedFolder,
             'contents' => $contents,
             'account' => $account,
+            'storagePercent' => $storagePercent,
+            'driveLabel' => 'USD-' . $user['user_id'] . '-001',
             'storageView' => is_array($preferences) ? ($preferences['storage_view'] ?? 'grid') : 'grid',
             'searchQuery' => is_string($_GET['q'] ?? null) ? (string) $_GET['q'] : '',
             'flashMessage' => take_flash_message(),

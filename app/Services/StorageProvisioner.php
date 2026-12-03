@@ -10,6 +10,8 @@ use RuntimeException;
 
 final class StorageProvisioner
 {
+    public const SYSTEM_FILES_BYTES = 161061274;
+
     public const DEFAULT_FOLDERS = ['System', 'Documents', 'Media', 'Apps', 'Widgets', 'Themes'];
 
     private readonly StorageDriver $driver;

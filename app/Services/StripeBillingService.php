@@ -123,11 +123,12 @@ final class StripeBillingService
         int $appId
     ): string {
         $item = $this->pdo->prepare(
-            'SELECT name, price_cents FROM appzone_items WHERE id = :id AND is_published = 1'
+            'SELECT name, launch_url, price_cents FROM appzone_items WHERE id = :id AND is_published = 1'
         );
         $item->execute(['id' => $appId]);
         $app = $item->fetch(PDO::FETCH_ASSOC);
-        if ($app === false || (int) $app['price_cents'] < 1) {
+        if ($app === false || in_array((string) $app['launch_url'], ['/dashboard', '/settings'], true)
+            || (int) $app['price_cents'] < 1) {
             throw new RuntimeException('That paid AppZone item is not available.');
         }
 
@@ -234,6 +235,109 @@ final class StripeBillingService
         return $checkoutUrl;
     }
 
+    public function createAiTokenCheckoutSession(int $userId, string $email, string $packageKey): string
+    {
+        $package = AiTokenPackageService::get($packageKey);
+        $pendingStatement = $this->pdo->prepare(
+            'SELECT purchase_id, checkout_url, expires_at, created_at
+             FROM ai_token_purchases
+             WHERE user_id = :user_id AND package_key = :package_key AND status = :status
+             ORDER BY created_at DESC LIMIT 1'
+        );
+        $pendingStatement->execute([
+            'user_id' => $userId,
+            'package_key' => $packageKey,
+            'status' => 'pending',
+        ]);
+        $pending = $pendingStatement->fetch(PDO::FETCH_ASSOC);
+        if ($pending !== false) {
+            $expiresAt = filter_var($pending['expires_at'], FILTER_VALIDATE_INT);
+            if ($expiresAt !== false && $expiresAt > time()
+                && is_string($pending['checkout_url'])
+                && parse_url($pending['checkout_url'], PHP_URL_SCHEME) === 'https'
+                && parse_url($pending['checkout_url'], PHP_URL_HOST) === 'checkout.stripe.com') {
+                return $pending['checkout_url'];
+            }
+            $createdAt = strtotime((string) $pending['created_at']);
+            if ($expiresAt === false && $createdAt !== false && $createdAt > time() - 120) {
+                throw new RuntimeException('Your token package checkout is being prepared. Try again shortly.');
+            }
+            $this->pdo->prepare(
+                'UPDATE ai_token_purchases SET status = :failed_status WHERE purchase_id = :purchase_id'
+            )->execute(['failed_status' => 'failed', 'purchase_id' => $pending['purchase_id']]);
+        }
+
+        $purchaseId = bin2hex(random_bytes(16));
+        $this->pdo->prepare(
+            'INSERT INTO ai_token_purchases
+             (purchase_id, user_id, package_key, tokens, amount_cents, status, created_at)
+             VALUES (:purchase_id, :user_id, :package_key, :tokens, :amount_cents, :status, :created_at)'
+        )->execute([
+            'purchase_id' => $purchaseId,
+            'user_id' => $userId,
+            'package_key' => $package['package_key'],
+            'tokens' => $package['tokens'],
+            'amount_cents' => $package['price_cents'],
+            'status' => 'pending',
+            'created_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+
+        try {
+            $session = $this->stripe->request('POST', 'checkout/sessions', [
+                'mode' => 'payment',
+                'payment_method_types' => ['card'],
+                'customer_email' => $email,
+                'client_reference_id' => (string) $userId,
+                'success_url' => $this->applicationUrl() . '/billing?checkout=ai-success',
+                'cancel_url' => $this->applicationUrl() . '/billing?checkout=ai-cancel',
+                'line_items' => [[
+                    'quantity' => 1,
+                    'price_data' => [
+                        'currency' => 'usd',
+                        'unit_amount' => $package['price_cents'],
+                        'product_data' => ['name' => 'GarwinAI ' . $package['label']],
+                    ],
+                ]],
+                'metadata' => ['ai_token_purchase_id' => $purchaseId],
+                'payment_intent_data' => [
+                    'metadata' => ['ai_token_purchase_id' => $purchaseId],
+                ],
+            ], 'garwin-ai-tokens-' . $purchaseId);
+        } catch (RuntimeException|\InvalidArgumentException $exception) {
+            $this->pdo->prepare(
+                'UPDATE ai_token_purchases SET status = :failed_status WHERE purchase_id = :purchase_id'
+            )->execute(['failed_status' => 'failed', 'purchase_id' => $purchaseId]);
+
+            throw $exception;
+        }
+
+        $checkoutUrl = $session['url'] ?? null;
+        $sessionId = $session['id'] ?? null;
+        $expiresAt = filter_var($session['expires_at'] ?? null, FILTER_VALIDATE_INT);
+        if (!is_string($checkoutUrl) || parse_url($checkoutUrl, PHP_URL_SCHEME) !== 'https'
+            || parse_url($checkoutUrl, PHP_URL_HOST) !== 'checkout.stripe.com'
+            || !is_string($sessionId) || !str_starts_with($sessionId, 'cs_')
+            || $expiresAt === false || $expiresAt <= time()) {
+            $this->pdo->prepare(
+                'UPDATE ai_token_purchases SET status = :failed_status WHERE purchase_id = :purchase_id'
+            )->execute(['failed_status' => 'failed', 'purchase_id' => $purchaseId]);
+            throw new RuntimeException('Stripe did not return a valid token package checkout session.');
+        }
+
+        $this->pdo->prepare(
+            'UPDATE ai_token_purchases
+             SET stripe_checkout_session_id = :session_id, checkout_url = :checkout_url, expires_at = :expires_at
+             WHERE purchase_id = :purchase_id'
+        )->execute([
+            'session_id' => $sessionId,
+            'checkout_url' => $checkoutUrl,
+            'expires_at' => $expiresAt,
+            'purchase_id' => $purchaseId,
+        ]);
+
+        return $checkoutUrl;
+    }
+
     public function processWebhook(string $payload, string $signature): bool
     {
         $credentials = $this->integrations->requiredCredentials('stripe');
@@ -287,7 +391,12 @@ final class StripeBillingService
                 'checkout.session.completed',
                 'checkout.session.async_payment_succeeded',
             ], true)) {
-                $this->synchronizeAppZonePurchase($event['data']['object']);
+                $metadata = $event['data']['object']['metadata'] ?? null;
+                if (is_array($metadata) && isset($metadata['ai_token_purchase_id'])) {
+                    $this->synchronizeAiTokenPurchase($event['data']['object']);
+                } else {
+                    $this->synchronizeAppZonePurchase($event['data']['object']);
+                }
             }
 
             $this->pdo->commit();
@@ -388,6 +497,84 @@ final class StripeBillingService
             'pending_status' => 'pending',
             'failed_status' => 'failed',
         ]);
+    }
+
+    private function synchronizeAiTokenPurchase(array $session): void
+    {
+        if (($session['mode'] ?? null) !== 'payment' || ($session['payment_status'] ?? null) !== 'paid') {
+            return;
+        }
+
+        $sessionId = $session['id'] ?? null;
+        $metadata = $session['metadata'] ?? null;
+        $purchaseId = is_array($metadata) ? ($metadata['ai_token_purchase_id'] ?? null) : null;
+        $amount = filter_var($session['amount_total'] ?? null, FILTER_VALIDATE_INT);
+        $currency = $session['currency'] ?? null;
+        $clientReferenceId = filter_var($session['client_reference_id'] ?? null, FILTER_VALIDATE_INT);
+        if (!is_string($sessionId) || !str_starts_with($sessionId, 'cs_')
+            || !is_string($purchaseId) || !preg_match('/\A[a-f0-9]{32}\z/', $purchaseId)
+            || $amount === false || !is_string($currency)
+            || $clientReferenceId === false || $clientReferenceId < 1) {
+            throw new \InvalidArgumentException('The AI token checkout event is incomplete.');
+        }
+
+        $sql = 'SELECT user_id, package_key, tokens, amount_cents, stripe_checkout_session_id, status
+                FROM ai_token_purchases WHERE purchase_id = :purchase_id';
+        if (in_array($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME), ['mysql', 'pgsql'], true)) {
+            $sql .= ' FOR UPDATE';
+        }
+        $statement = $this->pdo->prepare($sql);
+        $statement->execute(['purchase_id' => $purchaseId]);
+        $purchase = $statement->fetch(PDO::FETCH_ASSOC);
+        if ($purchase === false) {
+            throw new RuntimeException('The AI token checkout session is not recognized.');
+        }
+
+        $package = AiTokenPackageService::get((string) $purchase['package_key']);
+        if ((int) $purchase['tokens'] !== $package['tokens']
+            || (int) $purchase['amount_cents'] !== $package['price_cents']
+            || (int) $purchase['amount_cents'] !== $amount
+            || strtolower($currency) !== 'usd'
+            || (int) $purchase['user_id'] !== $clientReferenceId) {
+            throw new RuntimeException('The AI token checkout amount does not match the pending purchase.');
+        }
+        if (is_string($purchase['stripe_checkout_session_id'])
+            && $purchase['stripe_checkout_session_id'] !== ''
+            && !hash_equals($purchase['stripe_checkout_session_id'], $sessionId)) {
+            throw new RuntimeException('The AI token checkout session does not match the pending purchase.');
+        }
+        if ($purchase['status'] === 'paid') {
+            return;
+        }
+        if (!in_array($purchase['status'], ['pending', 'failed'], true)) {
+            throw new RuntimeException('The AI token checkout session is not available for fulfillment.');
+        }
+
+        $this->pdo->prepare(
+            'UPDATE ai_budgets
+             SET purchased_tokens = purchased_tokens + :tokens, updated_at = :updated_at
+             WHERE user_id = :user_id'
+        )->execute([
+            'tokens' => $package['tokens'],
+            'updated_at' => gmdate('Y-m-d H:i:s'),
+            'user_id' => $purchase['user_id'],
+        ]);
+        $updated = $this->pdo->prepare(
+            'UPDATE ai_token_purchases
+             SET stripe_checkout_session_id = :session_id, status = :paid_status, paid_at = :paid_at
+             WHERE purchase_id = :purchase_id AND status IN (:pending_status, :failed_status)'
+        );
+        $updated->execute([
+            'session_id' => $sessionId,
+            'paid_status' => 'paid',
+            'paid_at' => gmdate('Y-m-d H:i:s'),
+            'purchase_id' => $purchaseId,
+            'pending_status' => 'pending',
+            'failed_status' => 'failed',
+        ]);
+        if ($updated->rowCount() !== 1) {
+            throw new RuntimeException('The AI token purchase could not be fulfilled.');
+        }
     }
 
     /** @return array{plan_key: string, status: string, stripe_customer_id: ?string, stripe_subscription_id: ?string, current_period_end: ?string, cancel_at_period_end: bool} */
@@ -492,9 +679,9 @@ final class StripeBillingService
             'user_id' => $userId,
         ]);
         $this->pdo->prepare(
-            'UPDATE ai_budgets SET budget_cents = :budget_cents, updated_at = :updated_at WHERE user_id = :user_id'
+            'UPDATE ai_budgets SET budget_tokens = :budget_tokens, updated_at = :updated_at WHERE user_id = :user_id'
         )->execute([
-            'budget_cents' => $plan['ai_budget_cents'],
+            'budget_tokens' => $plan['ai_budget_tokens'],
             'updated_at' => gmdate('Y-m-d H:i:s'),
             'user_id' => $userId,
         ]);

@@ -2,7 +2,7 @@
     <div>
         <p class="eyebrow">APPS</p>
         <h1>AppZone</h1>
-        <p class="page-subtitle">Discover apps for your Garwin AI workspace.</p>
+        <p class="page-subtitle">Find and add apps to your workspace.</p>
     </div>
 </section>
 
@@ -19,6 +19,7 @@
 $hasPurchases = count(array_filter($mostPurchased, static fn (array $item): bool => (int) $item['purchase_count'] > 0)) > 0;
 $topItems = array_values(array_filter($topItems, static fn (array $item): bool => (int) $item['rating_count'] > 0));
 ?>
+<?php if ($search === '' && $priceFilter === 'all'): ?>
 <section class="appzone-featured">
     <?php foreach ([
         ['title' => 'Top Items', 'items' => $topItems, 'key' => 'top'],
@@ -27,7 +28,7 @@ $topItems = array_values(array_filter($topItems, static fn (array $item): bool =
     ] as $section): ?>
         <div class="appzone-section-heading">
             <div><p class="eyebrow">APPZONE</p><h2><?= e($section['title']) ?></h2></div>
-            <a class="text-link" href="/appzone?sort=<?= e($section['key']) ?>#all-items">View all →</a>
+            <a class="text-link" href="/appzone?sort=<?= e($section['key']) ?>&amp;price=<?= e($priceFilter) ?>&amp;q=<?= rawurlencode($search) ?>#all-items">View all →</a>
         </div>
         <?php if ($section['items'] === [] || ($section['key'] === 'purchased' && !$hasPurchases)): ?>
             <p class="appzone-empty-note"><?php
@@ -48,25 +49,34 @@ $topItems = array_values(array_filter($topItems, static fn (array $item): bool =
         <?php endif; ?>
     <?php endforeach; ?>
 </section>
+<?php endif; ?>
 
 <section class="appzone-all" id="all-items">
     <div class="appzone-section-heading">
-        <div><p class="eyebrow">DISCOVER</p><h2>All Items</h2></div>
+        <div><p class="eyebrow">DISCOVER</p><h2>Apps</h2></div>
         <form class="appzone-sort" method="get" action="/appzone">
+            <label for="appzone-search">Keyword</label>
+            <input id="appzone-search" type="search" name="q" value="<?= e($search) ?>" maxlength="100" placeholder="Search apps">
+            <label for="appzone-price">Price</label>
+            <select id="appzone-price" name="price">
+                <option value="all" <?= $priceFilter === 'all' ? 'selected' : '' ?>>All</option>
+                <option value="free" <?= $priceFilter === 'free' ? 'selected' : '' ?>>Free</option>
+                <option value="paid" <?= $priceFilter === 'paid' ? 'selected' : '' ?>>Paid</option>
+            </select>
             <label for="appzone-sort">Sort by</label>
             <select id="appzone-sort" name="sort">
                 <?php foreach (['top' => 'Top rated', 'viewed' => 'Most viewed', 'purchased' => 'Most purchased', 'price-low' => 'Price: low to high', 'price-high' => 'Price: high to low', 'name' => 'Name'] as $sortKey => $sortLabel): ?>
                     <option value="<?= e($sortKey) ?>" <?= $sort === $sortKey ? 'selected' : '' ?>><?= e($sortLabel) ?></option>
                 <?php endforeach; ?>
             </select>
-            <button class="button button-small" type="submit">Apply</button>
+            <button class="button button-small" type="submit">Search</button>
         </form>
     </div>
     <?php if ($apps === []): ?>
         <section class="appzone-empty">
             <span class="appzone-empty-icon" aria-hidden="true">▦</span>
-            <h2>AppZone is getting ready</h2>
-            <p>New apps will appear here when an admin publishes them.</p>
+            <h2>No apps found</h2>
+            <p>Try a different keyword or price filter.</p>
         </section>
     <?php else: ?>
         <div class="appzone-grid">

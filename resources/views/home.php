@@ -44,7 +44,7 @@
     <div class="feature-grid">
         <article class="feature-card">
             <span class="feature-icon">✦</span>
-            <h3>AI Assistant</h3>
+            <h3>Assistant</h3>
             <p>Turn notes, files, and tasks into an always-on workspace for research, drafting, and execution.</p>
         </article>
         <article class="feature-card">
@@ -60,7 +60,7 @@
         <article class="feature-card">
             <span class="feature-icon">◇</span>
             <h3>AppZone marketplace</h3>
-            <p>Install tools, widgets, and services without leaving the platform or rebuilding your stack.</p>
+            <p>Discover and install apps without leaving the platform or rebuilding your stack.</p>
         </article>
         <article class="feature-card">
             <span class="feature-icon">▤</span>
@@ -124,7 +124,7 @@
             <p>For individuals exploring the workspace.</p>
             <ul>
                 <li>1 GB storage</li>
-                <li>Starter AI budget</li>
+                <li>3,000 monthly AI tokens</li>
                 <li>Core workspace features</li>
             </ul>
             <a class="button button-ghost" href="/register">Try it free</a>
