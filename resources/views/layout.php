@@ -176,7 +176,7 @@ if ($navigation !== null) {
 
         <aside class="sidebar" id="app-sidebar" aria-label="Main navigation">
             <div class="sidebar-head">
-                <a class="brand sidebar-brand" href="<?= $user['is_admin'] ? '/admin' : '/assistant' ?>" aria-label="Garwin AI home"><span>Garwin</span><strong>AI</strong></a>
+                <a class="brand sidebar-brand" href="<?= $user['is_admin'] ? '/admin' : '/assistant' ?>" aria-label="ONSLO AI home"><span>ONSLO</span><strong>AI</strong></a>
                 <button class="sidebar-toggle" type="button" data-sidebar-toggle aria-controls="app-sidebar" aria-expanded="true" aria-label="Collapse the sidebar to icons" title="Collapse to icons"><?= $icon('sidebar') ?></button>
             </div>
             <?php if ($navigation !== null): ?>
@@ -337,7 +337,7 @@ if ($navigation !== null) {
     </div>
 <?php else: ?>
     <header class="public-header">
-        <a class="brand" href="/"><span>Garwin</span><strong>AI</strong></a>
+        <a class="brand" href="/" aria-label="ONSLO AI home"><span>ONSLO</span><strong>AI</strong></a>
         <nav aria-label="Account navigation">
             <a class="text-link" href="/login">Login</a>
             <a class="button button-small" href="/register">Get Started FREE</a>
